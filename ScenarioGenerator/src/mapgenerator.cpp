@@ -424,6 +424,9 @@ bool MapGenerator::createDirectConnections()
                 if (connection.distance > 0 && forbidden.count(guardPos))
                     continue;
 
+                if (isUsed(guardPos) || isRoad(guardPos) || usedConnectionTiles.count(guardPos))
+                    continue;
+
                 connectionMade = true;
                 break;
             }
@@ -442,6 +445,17 @@ bool MapGenerator::createDirectConnections()
                             }
                         }
                     }
+                }
+
+                bool cellUsed = false;
+                for (const auto& cell : squareCells) {
+                    if (isUsed(cell) || isRoad(cell) || usedConnectionTiles.count(cell)) {
+                        cellUsed = true;
+                        break;
+                    }
+                }
+                if (cellUsed) {
+                    continue;
                 }
 
                 if (connection.distance > 0) {
@@ -488,6 +502,9 @@ bool MapGenerator::createDirectConnections()
                 break;
             } else { // size == 1
                 if (connection.distance > 0 && forbidden.count(guardPos))
+                    continue;
+
+                if (isUsed(guardPos) || isRoad(guardPos) || usedConnectionTiles.count(guardPos))
                     continue;
 
                 Position otherPos{-1, -1};
