@@ -1407,26 +1407,20 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
 
     int strength = static_cast<int>(rand.pickValue(stackValue));
 
-    // Roll number of units
+    // Determine maximum number of units (leader + soldiers)
     int soldiersStrength{strength - getGameInfo()->getMinLeaderValue()};
-
-    // Determine maximum possible soldier units in stack.
-    // Make sure we do not roll too many soldier units for stack with low strength
     const int maxUnitsPossible = std::min(5,
                                           soldiersStrength / getGameInfo()->getMinSoldierValue());
-    // Pick how many soldier units will be in stack along with leader.
-    // This will affect leader pick and resulting stack contents
     int soldiersTotal{rand.nextInteger(0, maxUnitsPossible)};
-    // +1 because of leader
     int unitsTotal = soldiersTotal + 1;
 
-    // do constrained sum to get unit values
+    // Generate costs for all units (leader + soldiers) at once
     auto unitValues = constrainedSum(unitsTotal, strength, rand);
 
-    std::size_t unusedValue{};
-    std::size_t valuesConsumed{};
+    std::size_t unusedValue{0};
+    std::size_t valuesConsumed{0};
 
-    // Custom subrace units for filter
+    // Allowed unit IDs from custom subraces
     std::set<CMidgardID> allowedUnitIds;
     for (const auto& uid : stackInfo.groupInfo.customSubraceUids) {
         auto units = mapGenerator->getCustomSubraceUnits(uid);
@@ -1440,8 +1434,7 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
     const auto& leaders{getGameInfo()->getLeaders()};
 
     if (!stackInfo.leaderIds.empty()) {
-        leaderInfo = pickStackLeader(unusedValue, valuesConsumed, unitValues,
-            stackInfo.leaderIds);
+        leaderInfo = pickStackLeader(unusedValue, valuesConsumed, unitValues, stackInfo.leaderIds);
     }
 
     if (!leaderInfo) {
@@ -1455,44 +1448,35 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
         msg += std::to_string(strength);
         msg += ". Units total: ";
         msg += std::to_string(unitsTotal);
-
         throw std::runtime_error(msg);
     }
 
-    // Positions in group that are free
+    // Positions in group
     std::set<int> positions{0, 1, 2, 3, 4, 5};
-    // Default leader position
     std::size_t leaderPosition{2};
 
-    // Find place in group for leader
+    // Place leader
     if (leaderInfo->isBig()) {
-        // Big units always at front line
         positions.erase(leaderPosition);
         positions.erase(leaderPosition + 1);
     } else if (isSupport(*leaderInfo)) {
-        // Supports are always at back line
         leaderPosition = 3;
         positions.erase(leaderPosition);
     } else if (leaderInfo->getAttackReach() != ReachType::Adjacent) {
-        // Ranged units at back line
         leaderPosition = 3;
         positions.erase(leaderPosition);
     } else {
-        // Averyone else at front line
         positions.erase(leaderPosition);
     }
 
     GroupUnits soldiers = {{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
 
-    const bool isNeutralLeader = neutralOwner && (leaderInfo->getUnitType() == UnitType::Leader);
+    // Maximum number of soldiers (considering leadership)
     int maxSoldiers = 0;
 
-    bool canPickSoldier = (strength - leaderInfo->getValue())
-                          >= (getGameInfo()->getMinSoldierValue());
-
-    if (isNeutralLeader) {
+    if (neutralOwner) {
         maxSoldiers = 5;
-    } else if (canPickSoldier) {
+    } else {
         int baseLeadership = leaderInfo->isBig() ? 2 : 1;
         int modifiersLeadership = 0;
         if (!stackInfo.leaderModifiers.empty()) {
@@ -1502,99 +1486,101 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
                 }
             }
         }
-        maxSoldiers = std::min(6, std::max(0, leaderInfo->getLeadership() - baseLeadership + modifiersLeadership));
-        unitValues = constrainedSum(maxSoldiers, strength - leaderInfo->getValue(), rand);
-        unusedValue = 0;
-        valuesConsumed = 0;
+        maxSoldiers = std::min(6, std::max(0, leaderInfo->getLeadership() - baseLeadership
+                                                  + modifiersLeadership));
     }
 
-    int soldiersToCreate = std::min(maxSoldiers,
-                                    static_cast<int>(unitValues.size() - valuesConsumed));
+    // Remaining values after leader (from the original unitValues)
+    std::vector<std::size_t> remainingValues;
+    if (valuesConsumed < unitValues.size()) {
+        remainingValues.assign(unitValues.begin() + valuesConsumed, unitValues.end());
+    }
 
-    if (soldiersToCreate > 0 && canPickSoldier) {
-        std::vector<std::size_t> soldierValues(unitValues.begin() + valuesConsumed,
-                                               unitValues.begin() + valuesConsumed
-                                                   + soldiersToCreate);
-        createGroup(unusedValue, positions, soldiers, soldierValues,
+    // Sort descending so large values are handled first
+    std::sort(remainingValues.begin(), remainingValues.end(), std::greater<std::size_t>());
+
+    int availableSlots = static_cast<int>(positions.size());
+    int soldiersToCreate = std::min(
+        {static_cast<int>(remainingValues.size()), maxSoldiers, availableSlots});
+
+    // If we have more values than slots, merge extra values into the last slot
+    if (soldiersToCreate > 0 && remainingValues.size() > static_cast<size_t>(soldiersToCreate)) {
+        for (size_t i = soldiersToCreate; i < remainingValues.size(); ++i) {
+            remainingValues[soldiersToCreate - 1] += remainingValues[i];
+        }
+        remainingValues.resize(soldiersToCreate);
+    } else if (soldiersToCreate == 0 && !remainingValues.empty()) {
+        // Cannot create any soldiers (e.g., due to leadership limit) — add all remaining to unused
+        for (auto v : remainingValues) {
+            unusedValue += v;
+        }
+        remainingValues.clear();
+    }
+
+    // Create soldiers from remainingValues
+    if (soldiersToCreate > 0) {
+        createGroup(unusedValue, positions, soldiers, remainingValues,
                     stackInfo.groupInfo.subraceTypes, allowedUnitIds,
                     stackInfo.groupInfo.forbiddenIds, soldiersToCreate);
     }
 
-    if (neutralOwner) {
-        tightenGroup(unusedValue, positions, soldiers, stackInfo.groupInfo.subraceTypes,
-                     allowedUnitIds, stackInfo.groupInfo.forbiddenIds);
-    }
-
-    if (mapGenerator->isDebugMode()) {
-        int unitsCreated{1};
-        int createdValue = leaderInfo->getValue();
-
-        for (std::size_t position = 0; position < soldiers.size(); ++position) {
-            const auto* unitInfo{soldiers[position]};
-            if (!unitInfo) {
-                continue;
-            }
-
-            ++unitsCreated;
-            createdValue += unitInfo->getValue();
-
-            if (unitInfo->isBig()) {
-                ++position;
-            }
+    // Count how many soldiers are actually placed
+    std::set<const UnitInfo*> uniqueSoldiers;
+    for (int i = 0; i < 6; ++i) {
+        if (soldiers[i]) {
+            uniqueSoldiers.insert(soldiers[i]);
         }
+    }
+    int soldiersCount = static_cast<int>(uniqueSoldiers.size());
+    int maxAdditionalUnits = std::max(0, maxSoldiers - soldiersCount);
 
-        std::cout << "Stack value " << strength << ", created " << createdValue << ", unused "
-                  << strength - createdValue << ". Units " << unitsTotal << ", created "
-                  << unitsCreated << '\n';
+    // Try to fill remaining slots if leadership allows
+    if (maxAdditionalUnits > 0) {
+        tightenGroup(unusedValue, positions, soldiers, stackInfo.groupInfo.subraceTypes,
+                     allowedUnitIds, stackInfo.groupInfo.forbiddenIds, maxAdditionalUnits);
     }
 
+    // Assemble the stack
     auto stack{createStack(*leaderInfo, leaderPosition, soldiers, neutralOwner)};
-
     stack->setAiPriority(stackInfo.aiPriority);
     stack->setOrder(stackInfo.order.type);
 
-    // Make sure we create leader with correct leadership value
+    // Ensure correct leadership
     int leadershipRequired = leaderInfo->isBig() ? 2 : 1;
-
     for (std::size_t position = 0; position < soldiers.size(); ++position) {
         const auto* unitInfo{soldiers[position]};
-        if (!unitInfo) {
+        if (!unitInfo)
             continue;
-        }
-
         ++leadershipRequired;
-
         if (unitInfo->isBig()) {
             ++leadershipRequired;
             ++position;
         }
     }
 
-    // Add leadership for neutral leader
     if (neutralOwner && leaderInfo->getUnitType() == UnitType::Leader
         && leaderInfo->getLeadership() < leadershipRequired) {
         Unit* leaderUnit = mapGenerator->map->find<Unit>(stack->getLeader());
         const int diff = leadershipRequired - leaderInfo->getLeadership();
-
         for (int i = 0; i < diff; ++i) {
-            leaderUnit->addModifier(CMidgardID("G000UM9031")); // +1 Leadership
+            leaderUnit->addModifier(CMidgardID("G000UM9031"));
         }
     }
 
+    // Loot
     auto stackLoot{createLoot(stackInfo.groupInfo.loot)};
     auto& stackInventory{stack->getInventory()};
-
     for (const auto& [id, amount] : stackLoot) {
         for (int i = 0; i < amount; ++i) {
             auto itemId{mapGenerator->createId(CMidgardID::Type::Item)};
             auto item{std::make_unique<Item>(itemId)};
             item->setItemType(id);
-
             mapGenerator->insertObject(std::move(item));
             stackInventory.add(itemId);
         }
     }
 
+    // Leader modifiers
     if (!stackInfo.leaderModifiers.empty()) {
         Unit* leader{mapGenerator->map->find<Unit>(stack->getLeader())};
         if (leader) {
@@ -1604,6 +1590,7 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
         }
     }
 
+    // Equipment
     createStackEquipment(stackInfo, stack.get());
 
     return stack;
@@ -1746,7 +1733,6 @@ const UnitInfo* TemplateZone::createStackLeader(std::size_t& unusedValue,
             if (leaderInfo) {
                 // Accumulate unused value after picking a leader
                 unusedValue = value - leaderInfo->getValue();
-
                 valuesConsumed = i + 1;
 
                 return leaderInfo;
@@ -1791,24 +1777,21 @@ void TemplateZone::createGroup(std::size_t& unusedValue,
 {
     auto& rand{mapGenerator->randomGenerator};
 
-    // Pick soldier units 1 by 1, starting from value that was not used for leader
-    for (std::size_t i = 0; i < unitValues.size() && !positions.empty() && remainingSlots > 0; ++i) {
-        auto value = unitValues[i] + unusedValue;
+    size_t i = 0;
+    for (; i < unitValues.size() && !positions.empty() && remainingSlots > 0; ++i) {
+        // Budget for this slot = given value + accumulated leftover
+        std::size_t value = unitValues[i] + unusedValue;
         float minValueCoeff = 0.95f - remainingSlots * 0.05f;
-        auto minValue = value * minValueCoeff;
+        auto minValue = static_cast<std::size_t>(value * minValueCoeff);
 
         auto noWrongValue = [minValue, value](const UnitInfo* info) {
             return info->getValue() < minValue || info->getValue() > value;
         };
 
-        // Pick random position in group
+        // Choose a random position
         int position = *getRandomElement(positions, rand);
-
-        // If front line, pick melee only
         const auto frontline = position % 2 == 0;
-        // Second position in case of big unit
         const auto secondPosition = frontline ? position + 1 : position - 1;
-        // We can place big unit if front and back line positions are free
         const auto canPlaceBig = (remainingSlots >= 2) && positions.count(position)
                                  && positions.count(secondPosition)
                                  && positions.size() > unitValues.size();
@@ -1823,76 +1806,59 @@ void TemplateZone::createGroup(std::size_t& unusedValue,
                           || allowedUnitIds.count(info->getUnitId());
             }
             if (!allowed)
-                // Remove units of subraces that are not allowed
                 return true;
-
-            if (!canPlaceBig && info->isBig()) {
-                // Remove big units if we can not place them
+            if (!canPlaceBig && info->isBig())
                 return true;
-            }
-
-            // We don't care about front or back line and unit attack reach in case of big unit
-            if (canPlaceBig) {
+            if (canPlaceBig)
                 return false;
-            }
-
-            if (frontline && info->getAttackReach() != ReachType::Adjacent) {
-                // Remove ranged units from frontline
+            if (frontline && info->getAttackReach() != ReachType::Adjacent)
                 return true;
-            }
-
-            if (!frontline && info->getAttackReach() == ReachType::Adjacent) {
-                // Remove melee units from backline
+            if (!frontline && info->getAttackReach() == ReachType::Adjacent)
                 return true;
-            }
-
             return false;
         };
-        
+
         auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
             return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
                             info->getUnitId());
         };
-
         auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
             return contains(forbiddenIds, info->getUnitId());
         };
 
         const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
                                                noForbiddenOnGroup, noForbiddenUnit});
+
         if (info) {
-            // We picked a unit, update unused value
+            // Successfully picked a unit
             unusedValue = value - info->getValue();
 
             if (info->isBig()) {
                 remainingSlots -= 2;
-
                 positions.erase(position);
                 groupUnits[position] = info;
-
                 positions.erase(secondPosition);
                 groupUnits[secondPosition] = info;
             } else {
                 remainingSlots -= 1;
-                // We could have picked big unit, but got a small one.
-                // Check if unit's attack range is optimal for its placement.
-                // We can adjust unit position since second position is empty
                 if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
-                    // Small soldier unit at frontline.
                     position = secondPosition;
                 } else if (canPlaceBig && !frontline
                            && info->getAttackReach() == ReachType::Adjacent) {
-                    // Small melee unit at backline.
                     position = secondPosition;
                 }
-
                 positions.erase(position);
                 groupUnits[position] = info;
             }
         } else {
-            // Accumulate unused value
+            // No unit found for this slot — accumulate its value for later slots
             unusedValue += unitValues[i];
         }
+    }
+
+    // If there are remaining values because we ran out of slots, add them to unusedValue
+    for (; i < unitValues.size(); ++i) {
+        unusedValue += unitValues[i];
     }
 }
 
@@ -1901,122 +1867,168 @@ void TemplateZone::tightenGroup(std::size_t& unusedValue,
                                 GroupUnits& groupUnits,
                                 const std::set<SubRaceType>& allowedSubraces,
                                 const std::set<CMidgardID>& allowedUnitIds,
-                                const std::set<CMidgardID>& forbiddenIds)
+                                const std::set<CMidgardID>& forbiddenIds,
+                                int maxAdditionalUnits)
 {
+    if (maxAdditionalUnits <= 0 || positions.empty()
+        || unusedValue < getGameInfo()->getMinSoldierValue())
+        return;
+
     auto& rand{mapGenerator->randomGenerator};
 
-    // Start with somewhat relaxed minimum value.
-    // Gradually decrease min value expectation as we struggle to pick units
-    float minValueCoeff = 1.f - positions.size() * 0.05f;
-    // How many times we failed to pick a unit
-    int failedAttempts{0};
-    // How many failed attemts considered as a stop
-    const int totalFails{300};
-
-    while (failedAttempts < totalFails && !positions.empty()
+    // First pass: standard filters, coefficient from 0.9 down to 0.0
+    while (maxAdditionalUnits > 0 && !positions.empty()
            && unusedValue >= getGameInfo()->getMinSoldierValue()) {
-        auto value = unusedValue;
-        auto minValue = value * minValueCoeff;
-
-        auto noWrongValue = [minValue, value](const UnitInfo* info) {
-            return info->getValue() < minValue || info->getValue() > value;
-        };
-
-        int position = *getRandomElement(positions, rand);
-
+        int position = *positions.begin();
         const auto frontline = position % 2 == 0;
-        // Second position in case of big unit
         const auto secondPosition = frontline ? position + 1 : position - 1;
-        // We can place big unit if front and back line positions are free
-        const auto canPlaceBig = positions.count(position) && positions.count(secondPosition);
+        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
+                                 && positions.count(secondPosition);
 
-        auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
-                       frontline](const UnitInfo* info) {
-            bool allowed;
-            if (allowedSubraces.empty() && allowedUnitIds.empty()) {
-                allowed = true;
-            } else {
-                allowed = allowedSubraces.count(info->getSubrace())
-                          || allowedUnitIds.count(info->getUnitId());
-            }
-            if (!allowed)
-                // Remove units of subraces that are not allowed
-                return true;
+        bool found = false;
 
-            if (!canPlaceBig && info->isBig()) {
-                // Remove big units if we can not place them
-                return true;
-            }
+        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
+            auto value = unusedValue;
+            auto minValue = static_cast<std::size_t>(value * coeff);
 
-            if (!canPlaceBig && info->isBig()) {
-                // Remove big units if we can not place them
-                return true;
-            }
+            auto noWrongValue = [minValue, value](const UnitInfo* info) {
+                return info->getValue() < minValue || info->getValue() > value;
+            };
 
-            // We don't care about front or back line and unit attack reach in case of big unit
-            if (canPlaceBig) {
-                return false;
-            }
-
-            if (frontline && info->getAttackReach() != ReachType::Adjacent) {
-                // Remove ranged units from frontline
-                return true;
-            }
-
-            if (!frontline && info->getAttackReach() == ReachType::Adjacent) {
-                // Remove melee units from backline
-                return true;
-            }
-
-            return false;
-        };
-
-        auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
-            return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
-                            info->getUnitId());
-        };
-
-        auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
-            return contains(forbiddenIds, info->getUnitId());
-        };
-
-        const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
-                                               noForbiddenOnGroup, noForbiddenUnit});
-        if (info) {
-            // We picked a unit, update unused value
-            unusedValue = value - info->getValue();
-            // Reset failed attempts counter
-            failedAttempts = 0;
-
-            if (info->isBig()) {
-                positions.erase(position);
-                groupUnits[position] = info;
-
-                positions.erase(secondPosition);
-                groupUnits[secondPosition] = info;
-            } else {
-                // We could have picked big unit, but got a small one.
-                // Check if unit's attack range is optimal for its placement.
-                // We can adjust unit position since second position is empty
-                if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
-                    // Small soldier unit at frontline.
-                    position = secondPosition;
-                } else if (canPlaceBig && !frontline
-                           && info->getAttackReach() == ReachType::Adjacent) {
-                    // Small melee unit at backline.
-                    position = secondPosition;
+            auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
+                           frontline](const UnitInfo* info) {
+                bool allowed;
+                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                    allowed = true;
+                } else {
+                    allowed = allowedSubraces.count(info->getSubrace())
+                              || allowedUnitIds.count(info->getUnitId());
                 }
+                if (!allowed)
+                    return true;
+                if (!canPlaceBig && info->isBig())
+                    return true;
+                if (canPlaceBig)
+                    return false;
+                if (frontline && info->getAttackReach() != ReachType::Adjacent)
+                    return true;
+                if (!frontline && info->getAttackReach() == ReachType::Adjacent)
+                    return true;
+                return false;
+            };
 
-                positions.erase(position);
-                groupUnits[position] = info;
+            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+                return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                                info->getUnitId());
+            };
+            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+                return contains(forbiddenIds, info->getUnitId());
+            };
+
+            const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
+                                                   noForbiddenOnGroup, noForbiddenUnit});
+            if (info) {
+                unusedValue = value - info->getValue();
+                if (info->isBig()) {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    positions.erase(secondPosition);
+                    groupUnits[secondPosition] = info;
+                    maxAdditionalUnits -= 2;
+                } else {
+                    if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
+                        position = secondPosition;
+                    } else if (canPlaceBig && !frontline
+                               && info->getAttackReach() == ReachType::Adjacent) {
+                        position = secondPosition;
+                    }
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    maxAdditionalUnits -= 1;
+                }
+                found = true;
+                break;
             }
-            minValueCoeff = 1.f - positions.size() * 0.05f;
+        }
 
-        } else {
-            // Could not pick a unit, unused value remains the same
-            // Decrease minValue range, count how many times we failed to pick
-            minValueCoeff = std::max(0.f, minValueCoeff - 0.02f);
-            ++failedAttempts;
+        if (!found) {
+            // Could not find a unit for this slot — skip it, keep value for next slots
+            positions.erase(position);
+            if (canPlaceBig && positions.count(secondPosition)) {
+                positions.erase(secondPosition);
+            }
+        }
+    }
+
+    // Second pass: if slots and value remain, try with relaxed filters
+    // (ignore frontline and reach, keep subrace and forbidden restrictions)
+    while (maxAdditionalUnits > 0 && !positions.empty()
+           && unusedValue >= getGameInfo()->getMinSoldierValue()) {
+        int position = *positions.begin();
+        const auto secondPosition = position % 2 == 0 ? position + 1 : position - 1;
+        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
+                                 && positions.count(secondPosition);
+
+        bool found = false;
+
+        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
+            auto value = unusedValue;
+            auto minValue = static_cast<std::size_t>(value * coeff);
+
+            auto noWrongValue = [minValue, value](const UnitInfo* info) {
+                return info->getValue() < minValue || info->getValue() > value;
+            };
+
+            // Relaxed filter: only subrace and big/small, ignore position type
+            auto looseFilter = [allowedSubraces, &allowedUnitIds,
+                                canPlaceBig](const UnitInfo* info) {
+                bool allowed;
+                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                    allowed = true;
+                } else {
+                    allowed = allowedSubraces.count(info->getSubrace())
+                              || allowedUnitIds.count(info->getUnitId());
+                }
+                if (!allowed)
+                    return true;
+                if (!canPlaceBig && info->isBig())
+                    return true;
+                return false;
+            };
+
+            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+                return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                                info->getUnitId());
+            };
+            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+                return contains(forbiddenIds, info->getUnitId());
+            };
+
+            const UnitInfo* info = pickUnit(rand, {looseFilter, noWrongValue, noForbiddenOnTemplate,
+                                                   noForbiddenOnGroup, noForbiddenUnit});
+            if (info) {
+                unusedValue = value - info->getValue();
+                if (info->isBig()) {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    positions.erase(secondPosition);
+                    groupUnits[secondPosition] = info;
+                    maxAdditionalUnits -= 2;
+                } else {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    maxAdditionalUnits -= 1;
+                }
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            positions.erase(position);
+            if (canPlaceBig && positions.count(secondPosition)) {
+                positions.erase(secondPosition);
+            }
         }
     }
 }
@@ -2164,7 +2176,7 @@ Village* TemplateZone::placeCity(const Position& position, const CityInfo& cityI
         createGroup(unusedValue, positions, units, values, cityInfo.garrison.subraceTypes,
                     allowedUnitIds, cityInfo.garrison.forbiddenIds, remainingSlots);
         tightenGroup(unusedValue, positions, units, cityInfo.garrison.subraceTypes, allowedUnitIds,
-                     cityInfo.garrison.forbiddenIds);
+                     cityInfo.garrison.forbiddenIds, remainingSlots);
         createGroupUnits(villagePtr->getGroup(), units);
     }
 
@@ -2624,8 +2636,8 @@ Ruin* TemplateZone::placeRuin(const Position& position, const RuinInfo& ruinInfo
         int remainingSlots = 6;
         createGroup(unusedValue, positions, units, values, ruinInfo.guard.subraceTypes,
                     allowedUnitIds, ruinInfo.guard.forbiddenIds, remainingSlots);
-        tightenGroup(unusedValue, positions, units, ruinInfo.guard.subraceTypes,
-                     allowedUnitIds, ruinInfo.guard.forbiddenIds);
+        tightenGroup(unusedValue, positions, units, ruinInfo.guard.subraceTypes, allowedUnitIds,
+                     ruinInfo.guard.forbiddenIds, remainingSlots);
 
         createGroupUnits(ruin->getGroup(), units);
     }
@@ -3486,6 +3498,9 @@ void TemplateZone::applyFill()
             if (!isBorder)
                 continue;
 
+            if (maskedTiles.count(tile))
+                continue;
+
             // Create water
             auto& mapTile = mapGenerator->map->getTile(tile);
             mapTile.setTerrainGround(TerrainType::Neutral, GroundType::Water);
@@ -3635,7 +3650,7 @@ void TemplateZone::placeCapital()
         createGroup(unusedValue, positions, units, values, garrison.subraceTypes,
                     allowedUnitIds, garrison.forbiddenIds, remainingSlots);
         tightenGroup(unusedValue, positions, units, garrison.subraceTypes, allowedUnitIds,
-                     garrison.forbiddenIds);
+                     garrison.forbiddenIds, remainingSlots);
         createGroupUnits(capitalCity->getGroup(), units);
     }
 

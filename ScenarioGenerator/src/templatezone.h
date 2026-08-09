@@ -245,7 +245,8 @@ struct TemplateZone : public ZoneOptions
                       GroupUnits& groupUnits,
                       const std::set<SubRaceType>& allowedSubraces,
                       const std::set<CMidgardID>& allowedUnitIds,
-                      const std::set<CMidgardID>& forbiddenIds);
+                      const std::set<CMidgardID>& forbiddenIds,
+                      int maxAdditionalUnits);
 
     void createGroupUnits(Group& group, const GroupUnits& groupUnits);
 
