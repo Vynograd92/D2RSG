@@ -538,7 +538,7 @@ static void readCapital(CapitalInfo& capital, const sol::table& table)
     if (guardianTable.has_value()) {
         auto gt = guardianTable.value();
         capital.guardian.create = gt.get_or("create", true);
-        auto modifierIds = gt.get<sol::optional<std::vector<std::string>>>("modifiers");
+        auto modifierIds = gt.get<sol::optional<std::vector<std::string>>>("modifierIds");
         if (modifierIds.has_value()) {
             for (const auto& idStr : modifierIds.value()) {
                 CMidgardID modifierId(idStr.c_str());
