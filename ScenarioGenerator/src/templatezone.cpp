@@ -3864,6 +3864,8 @@ void TemplateZone::placeBags()
                     loc.position = bag->getEntrance();
                     locationsInfo.push_back(loc);
 
+                    placedBags.push_back(bag);
+
                     break;
                 }
             }
