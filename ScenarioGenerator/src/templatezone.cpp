@@ -60,6 +60,20 @@ static Facing getRandomFacing(RandomGenerator& rand)
     return static_cast<Facing>(rand.nextInteger(minFacing, maxFacing));
 }
 
+static std::string resolveUid(const std::string& customUid,
+                              const std::string& autoUid,
+                              int index /* 1-based */,
+                              int count)
+{
+    if (customUid.empty()) {
+        return autoUid;
+    }
+    if (count <= 1) {
+        return customUid;
+    }
+    return customUid + "_" + std::to_string(index);
+}
+
 // Returns true if all tiles near mapElement entrance are blocked or used not by forest
 static bool isEntranceBlocked(const MapElement& mapElement, const MapGenerator& mapGenerator)
 {
@@ -302,6 +316,7 @@ void TemplateZone::fill()
     createRequiredObjects();
     placeStacks();
     placeBags();
+    placeLandmarks();
     placeLocations();
 
     if (mapGenerator->isDebugMode()) {
@@ -1068,9 +1083,9 @@ bool TemplateZone::guardObject(const MapElement& mapElement, const StackInfo& gu
 
     std::string guardUid = objectUid + "_GUARD";
     stackPtr->setUid(guardUid);
-    mapGenerator->stackUids[guardUid] = stackPtr->getId();
+    mapGenerator->uids[guardUid] = stackPtr->getId();
 
-    LocationInfo loc;
+    LocationInfo loc = guardInfo.location;
     loc.uid = guardUid;
     loc.position = guardTile;
     locationsInfo.push_back(loc);
@@ -1398,157 +1413,20 @@ bool TemplateZone::connectPath(const Position& source, bool onlyStraight)
 
 std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, bool neutralOwner)
 {
-    const auto& stackValue{stackInfo.groupInfo.value};
-    if (!stackValue) {
+    auto comp = mapGenerator->generateStackComposition(stackInfo, neutralOwner);
+    if (!comp.leader) {
         return nullptr;
     }
 
-    auto& rand{mapGenerator->randomGenerator};
-
-    int strength = static_cast<int>(rand.pickValue(stackValue));
-
-    // Determine maximum number of units (leader + soldiers)
-    int soldiersStrength{strength - getGameInfo()->getMinLeaderValue()};
-    const int maxUnitsPossible = std::min(5,
-                                          soldiersStrength / getGameInfo()->getMinSoldierValue());
-    int soldiersTotal{rand.nextInteger(0, maxUnitsPossible)};
-    int unitsTotal = soldiersTotal + 1;
-
-    // Generate costs for all units (leader + soldiers) at once
-    auto unitValues = constrainedSum(unitsTotal, strength, rand);
-
-    std::size_t unusedValue{0};
-    std::size_t valuesConsumed{0};
-
-    // Allowed unit IDs from custom subraces
-    std::set<CMidgardID> allowedUnitIds;
-    for (const auto& uid : stackInfo.groupInfo.customSubraceUids) {
-        auto units = mapGenerator->getCustomSubraceUnits(uid);
-        if (units) {
-            allowedUnitIds.insert(units->begin(), units->end());
-        }
-    }
-
-    // Pick leader
-    const UnitInfo* leaderInfo{};
-    const auto& leaders{getGameInfo()->getLeaders()};
-
-    if (!stackInfo.leaderIds.empty()) {
-        leaderInfo = pickStackLeader(unusedValue, valuesConsumed, unitValues, stackInfo.leaderIds);
-    }
-
-    if (!leaderInfo) {
-        leaderInfo = createStackLeader(unusedValue, valuesConsumed, unitValues,
-                                       stackInfo.groupInfo.subraceTypes, allowedUnitIds,
-                                       stackInfo.groupInfo.forbiddenIds);
-    }
-
-    if (!leaderInfo) {
-        std::string msg{"Could not pick stack leader. Stack value: "};
-        msg += std::to_string(strength);
-        msg += ". Units total: ";
-        msg += std::to_string(unitsTotal);
-        throw std::runtime_error(msg);
-    }
-
-    // Positions in group
-    std::set<int> positions{0, 1, 2, 3, 4, 5};
-    std::size_t leaderPosition{2};
-
-    // Place leader
-    if (leaderInfo->isBig()) {
-        positions.erase(leaderPosition);
-        positions.erase(leaderPosition + 1);
-    } else if (isSupport(*leaderInfo)) {
-        leaderPosition = 3;
-        positions.erase(leaderPosition);
-    } else if (leaderInfo->getAttackReach() != ReachType::Adjacent) {
-        leaderPosition = 3;
-        positions.erase(leaderPosition);
-    } else {
-        positions.erase(leaderPosition);
-    }
-
-    GroupUnits soldiers = {{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
-
-    // Maximum number of soldiers (considering leadership)
-    int maxSoldiers = 0;
-
-    if (neutralOwner) {
-        maxSoldiers = 5;
-    } else {
-        int baseLeadership = leaderInfo->isBig() ? 2 : 1;
-        int modifiersLeadership = 0;
-        if (!stackInfo.leaderModifiers.empty()) {
-            for (auto modifierId : stackInfo.leaderModifiers) {
-                if (modifierId == CMidgardID("G000UM9031")) {
-                    modifiersLeadership += 1;
-                }
-            }
-        }
-        maxSoldiers = std::min(6, std::max(0, leaderInfo->getLeadership() - baseLeadership
-                                                  + modifiersLeadership));
-    }
-
-    // Remaining values after leader (from the original unitValues)
-    std::vector<std::size_t> remainingValues;
-    if (valuesConsumed < unitValues.size()) {
-        remainingValues.assign(unitValues.begin() + valuesConsumed, unitValues.end());
-    }
-
-    // Sort descending so large values are handled first
-    std::sort(remainingValues.begin(), remainingValues.end(), std::greater<std::size_t>());
-
-    int availableSlots = static_cast<int>(positions.size());
-    int soldiersToCreate = std::min(
-        {static_cast<int>(remainingValues.size()), maxSoldiers, availableSlots});
-
-    // If we have more values than slots, merge extra values into the last slot
-    if (soldiersToCreate > 0 && remainingValues.size() > static_cast<size_t>(soldiersToCreate)) {
-        for (size_t i = soldiersToCreate; i < remainingValues.size(); ++i) {
-            remainingValues[soldiersToCreate - 1] += remainingValues[i];
-        }
-        remainingValues.resize(soldiersToCreate);
-    } else if (soldiersToCreate == 0 && !remainingValues.empty()) {
-        // Cannot create any soldiers (e.g., due to leadership limit) — add all remaining to unused
-        for (auto v : remainingValues) {
-            unusedValue += v;
-        }
-        remainingValues.clear();
-    }
-
-    // Create soldiers from remainingValues
-    if (soldiersToCreate > 0) {
-        createGroup(unusedValue, positions, soldiers, remainingValues,
-                    stackInfo.groupInfo.subraceTypes, allowedUnitIds,
-                    stackInfo.groupInfo.forbiddenIds, soldiersToCreate);
-    }
-
-    // Count how many soldiers are actually placed
-    std::set<const UnitInfo*> uniqueSoldiers;
-    for (int i = 0; i < 6; ++i) {
-        if (soldiers[i]) {
-            uniqueSoldiers.insert(soldiers[i]);
-        }
-    }
-    int soldiersCount = static_cast<int>(uniqueSoldiers.size());
-    int maxAdditionalUnits = std::max(0, maxSoldiers - soldiersCount);
-
-    // Try to fill remaining slots if leadership allows
-    if (maxAdditionalUnits > 0) {
-        tightenGroup(unusedValue, positions, soldiers, stackInfo.groupInfo.subraceTypes,
-                     allowedUnitIds, stackInfo.groupInfo.forbiddenIds, maxAdditionalUnits);
-    }
-
     // Assemble the stack
-    auto stack{createStack(*leaderInfo, leaderPosition, soldiers, neutralOwner)};
+    auto stack{createStack(*comp.leader, comp.leaderPosition, comp.units, neutralOwner)};
     stack->setAiPriority(stackInfo.aiPriority);
     stack->setOrder(stackInfo.order.type);
 
     // Ensure correct leadership
-    int leadershipRequired = leaderInfo->isBig() ? 2 : 1;
-    for (std::size_t position = 0; position < soldiers.size(); ++position) {
-        const auto* unitInfo{soldiers[position]};
+    int leadershipRequired = comp.leader->isBig() ? 2 : 1;
+    for (std::size_t position = 0; position < comp.units.size(); ++position) {
+        const auto* unitInfo{comp.units[position]};
         if (!unitInfo)
             continue;
         ++leadershipRequired;
@@ -1558,10 +1436,10 @@ std::unique_ptr<Stack> TemplateZone::createStack(const StackInfo& stackInfo, boo
         }
     }
 
-    if (neutralOwner && leaderInfo->getUnitType() == UnitType::Leader
-        && leaderInfo->getLeadership() < leadershipRequired) {
+    if (neutralOwner && comp.leader->getUnitType() == UnitType::Leader
+        && comp.leader->getLeadership() < leadershipRequired) {
         Unit* leaderUnit = mapGenerator->map->find<Unit>(stack->getLeader());
-        const int diff = leadershipRequired - leaderInfo->getLeadership();
+        const int diff = leadershipRequired - comp.leader->getLeadership();
         for (int i = 0; i < diff; ++i) {
             leaderUnit->addModifier(CMidgardID("G000UM9031"));
         }
@@ -1626,411 +1504,6 @@ std::unique_ptr<Stack> TemplateZone::createStack(const UnitInfo& leaderInfo,
     createGroupUnits(stack->getGroup(), groupUnits);
 
     return std::move(stack);
-}
-
-const UnitInfo* TemplateZone::pickStackLeader(std::size_t& unusedValue,
-                                              std::size_t& valuesConsumed,
-                                              const std::vector<std::size_t>& unitValues,
-                                              std::set<CMidgardID> leaderIds)
-{
-    auto& rand{mapGenerator->randomGenerator};
-
-    std::vector<const UnitInfo*> candidates;
-    for (const auto* info : getGameInfo()->getLeaders()) {
-        if (leaderIds.count(info->getUnitId())) {
-            candidates.push_back(info);
-        }
-    }
-    for (const auto* info : getGameInfo()->getNobles()) {
-        if (leaderIds.count(info->getUnitId())) {
-            candidates.push_back(info);
-        }
-    }
-
-    if (candidates.empty()) {
-        return nullptr;
-    }
-
-    const UnitInfo* leaderInfo = *getRandomElement(candidates, rand);
-
-    std::size_t unused = unusedValue;
-    for (std::size_t i = 0; i < unitValues.size(); ++i) {
-        unused += unitValues[i];
-        valuesConsumed = i + 1;
-        if (i == 0 && leaderInfo->isBig()) {
-            continue;
-        }
-        if (unused > leaderInfo->getValue()) {
-            break;
-        }
-    }
-    if (unused < leaderInfo->getValue()) {
-        unusedValue = 0;
-    } else {
-        unusedValue = unused - leaderInfo->getValue();
-    }
-    return leaderInfo;
-}
-
-const UnitInfo* TemplateZone::createStackLeader(std::size_t& unusedValue,
-                                                std::size_t& valuesConsumed,
-                                                const std::vector<std::size_t>& unitValues,
-                                                const std::set<SubRaceType>& allowedSubraces,
-                                                const std::set<CMidgardID>& allowedUnitIds,
-                                                const std::set<CMidgardID>& forbiddenIds)
-{
-    auto& rand{mapGenerator->randomGenerator};
-
-    // How many failed attempts considered as a stop condition
-    constexpr std::size_t totalFails{15};
-    // How fast minValue coefficient decreases after each unsuccessfull attempt
-    constexpr float minValueCoeffDecrease{0.05f};
-    // Coefficient that determines minimum leader value for pick.
-    // Gradually decreased if we struggle to pick leader
-    float minValueCoeff{0.65f};
-    // How many times we failed to pick a leader
-    std::size_t failedAttempts{0};
-
-    while (failedAttempts < totalFails) {
-        std::size_t unused = unusedValue;
-
-        for (std::size_t i = 0; i < unitValues.size(); ++i) {
-            const std::size_t value = unitValues[i] + unused;
-
-            const float minValue = value * minValueCoeff;
-            // We can't choose a large squad if the experience is divided into 6 parts
-            const bool canPlaceBig = unitValues.size() < 6;
-
-            auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig, minValue, value](const UnitInfo* info) {
-                bool allowed;
-                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
-                    allowed = true;
-                } else {
-                    allowed = allowedSubraces.count(info->getSubrace())
-                              || allowedUnitIds.count(info->getUnitId());
-                }
-                if (!allowed)
-                    // Remove units of subraces that are not allowed
-                    return true;
-
-                if (!canPlaceBig && info->isBig())
-                    // Remove big units if we can not place them
-                    return true;
-                return static_cast<float>(info->getValue()) < minValue || info->getValue() > value;
-            };
-
-            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
-                return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
-                                info->getUnitId());
-            };
-
-            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
-                return contains(forbiddenIds, info->getUnitId());
-            };
-
-            const UnitInfo* leaderInfo{pickLeader(rand, {filter, noForbiddenOnTemplate,
-                                                         noForbiddenOnGroup, noForbiddenUnit})};
-            if (leaderInfo) {
-                // Accumulate unused value after picking a leader
-                unusedValue = value - leaderInfo->getValue();
-                valuesConsumed = i + 1;
-
-                return leaderInfo;
-            }
-
-            // Could not pick leader.
-            // Consume next unit value for leader pick and remember all unused
-            unused = value;
-        }
-
-        // Consumed all unit values and still could not pick leader.
-        // Decrease minValue range, count how many times we failed
-        minValueCoeff = std::max(0.f, minValueCoeff - minValueCoeffDecrease);
-        ++failedAttempts;
-    }
-
-    // Could not pick any leader.
-    // Either constraints are too tight, or something wrong with value (or unit values)
-    // Pick weakest one just to create the stack and do not lose its value
-    const auto& leaders{getGameInfo()->getLeaders()};
-    auto it = std::find_if(leaders.begin(), leaders.end(), [](const UnitInfo* info) {
-        return info->getValue() == getGameInfo()->getMinLeaderValue();
-    });
-    if (it != leaders.end()) {
-        std::cerr << "Could not pick leader, place weakest\n";
-        unusedValue = 0;
-        valuesConsumed = 0;
-        return *it;
-    }
-
-    return nullptr;
-}
-
-void TemplateZone::createGroup(std::size_t& unusedValue,
-                               std::set<int>& positions,
-                               GroupUnits& groupUnits,
-                               const std::vector<std::size_t>& unitValues,
-                               const std::set<SubRaceType>& allowedSubraces,
-                               const std::set<CMidgardID>& allowedUnitIds,
-                               const std::set<CMidgardID>& forbiddenIds,
-                               int& remainingSlots)
-{
-    auto& rand{mapGenerator->randomGenerator};
-
-    size_t i = 0;
-    for (; i < unitValues.size() && !positions.empty() && remainingSlots > 0; ++i) {
-        // Budget for this slot = given value + accumulated leftover
-        std::size_t value = unitValues[i] + unusedValue;
-        float minValueCoeff = 0.95f - remainingSlots * 0.05f;
-        auto minValue = static_cast<std::size_t>(value * minValueCoeff);
-
-        auto noWrongValue = [minValue, value](const UnitInfo* info) {
-            return info->getValue() < minValue || info->getValue() > value;
-        };
-
-        // Choose a random position
-        int position = *getRandomElement(positions, rand);
-        const auto frontline = position % 2 == 0;
-        const auto secondPosition = frontline ? position + 1 : position - 1;
-        const auto canPlaceBig = (remainingSlots >= 2) && positions.count(position)
-                                 && positions.count(secondPosition)
-                                 && positions.size() > unitValues.size();
-
-        auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
-                       frontline](const UnitInfo* info) {
-            bool allowed;
-            if (allowedSubraces.empty() && allowedUnitIds.empty()) {
-                allowed = true;
-            } else {
-                allowed = allowedSubraces.count(info->getSubrace())
-                          || allowedUnitIds.count(info->getUnitId());
-            }
-            if (!allowed)
-                return true;
-            if (!canPlaceBig && info->isBig())
-                return true;
-            if (canPlaceBig)
-                return false;
-            if (frontline && info->getAttackReach() != ReachType::Adjacent)
-                return true;
-            if (!frontline && info->getAttackReach() == ReachType::Adjacent)
-                return true;
-            return false;
-        };
-
-        auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
-            return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
-                            info->getUnitId());
-        };
-        auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
-            return contains(forbiddenIds, info->getUnitId());
-        };
-
-        const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
-                                               noForbiddenOnGroup, noForbiddenUnit});
-
-        if (info) {
-            // Successfully picked a unit
-            unusedValue = value - info->getValue();
-
-            if (info->isBig()) {
-                remainingSlots -= 2;
-                positions.erase(position);
-                groupUnits[position] = info;
-                positions.erase(secondPosition);
-                groupUnits[secondPosition] = info;
-            } else {
-                remainingSlots -= 1;
-                if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
-                    position = secondPosition;
-                } else if (canPlaceBig && !frontline
-                           && info->getAttackReach() == ReachType::Adjacent) {
-                    position = secondPosition;
-                }
-                positions.erase(position);
-                groupUnits[position] = info;
-            }
-        } else {
-            // No unit found for this slot — accumulate its value for later slots
-            unusedValue += unitValues[i];
-        }
-    }
-
-    // If there are remaining values because we ran out of slots, add them to unusedValue
-    for (; i < unitValues.size(); ++i) {
-        unusedValue += unitValues[i];
-    }
-}
-
-void TemplateZone::tightenGroup(std::size_t& unusedValue,
-                                std::set<int>& positions,
-                                GroupUnits& groupUnits,
-                                const std::set<SubRaceType>& allowedSubraces,
-                                const std::set<CMidgardID>& allowedUnitIds,
-                                const std::set<CMidgardID>& forbiddenIds,
-                                int maxAdditionalUnits)
-{
-    if (maxAdditionalUnits <= 0 || positions.empty()
-        || unusedValue < getGameInfo()->getMinSoldierValue())
-        return;
-
-    auto& rand{mapGenerator->randomGenerator};
-
-    // First pass: standard filters, coefficient from 0.9 down to 0.0
-    while (maxAdditionalUnits > 0 && !positions.empty()
-           && unusedValue >= getGameInfo()->getMinSoldierValue()) {
-        int position = *positions.begin();
-        const auto frontline = position % 2 == 0;
-        const auto secondPosition = frontline ? position + 1 : position - 1;
-        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
-                                 && positions.count(secondPosition);
-
-        bool found = false;
-
-        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
-            auto value = unusedValue;
-            auto minValue = static_cast<std::size_t>(value * coeff);
-
-            auto noWrongValue = [minValue, value](const UnitInfo* info) {
-                return info->getValue() < minValue || info->getValue() > value;
-            };
-
-            auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
-                           frontline](const UnitInfo* info) {
-                bool allowed;
-                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
-                    allowed = true;
-                } else {
-                    allowed = allowedSubraces.count(info->getSubrace())
-                              || allowedUnitIds.count(info->getUnitId());
-                }
-                if (!allowed)
-                    return true;
-                if (!canPlaceBig && info->isBig())
-                    return true;
-                if (canPlaceBig)
-                    return false;
-                if (frontline && info->getAttackReach() != ReachType::Adjacent)
-                    return true;
-                if (!frontline && info->getAttackReach() == ReachType::Adjacent)
-                    return true;
-                return false;
-            };
-
-            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
-                return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
-                                info->getUnitId());
-            };
-            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
-                return contains(forbiddenIds, info->getUnitId());
-            };
-
-            const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
-                                                   noForbiddenOnGroup, noForbiddenUnit});
-            if (info) {
-                unusedValue = value - info->getValue();
-                if (info->isBig()) {
-                    positions.erase(position);
-                    groupUnits[position] = info;
-                    positions.erase(secondPosition);
-                    groupUnits[secondPosition] = info;
-                    maxAdditionalUnits -= 2;
-                } else {
-                    if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
-                        position = secondPosition;
-                    } else if (canPlaceBig && !frontline
-                               && info->getAttackReach() == ReachType::Adjacent) {
-                        position = secondPosition;
-                    }
-                    positions.erase(position);
-                    groupUnits[position] = info;
-                    maxAdditionalUnits -= 1;
-                }
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            // Could not find a unit for this slot — skip it, keep value for next slots
-            positions.erase(position);
-            if (canPlaceBig && positions.count(secondPosition)) {
-                positions.erase(secondPosition);
-            }
-        }
-    }
-
-    // Second pass: if slots and value remain, try with relaxed filters
-    // (ignore frontline and reach, keep subrace and forbidden restrictions)
-    while (maxAdditionalUnits > 0 && !positions.empty()
-           && unusedValue >= getGameInfo()->getMinSoldierValue()) {
-        int position = *positions.begin();
-        const auto secondPosition = position % 2 == 0 ? position + 1 : position - 1;
-        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
-                                 && positions.count(secondPosition);
-
-        bool found = false;
-
-        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
-            auto value = unusedValue;
-            auto minValue = static_cast<std::size_t>(value * coeff);
-
-            auto noWrongValue = [minValue, value](const UnitInfo* info) {
-                return info->getValue() < minValue || info->getValue() > value;
-            };
-
-            // Relaxed filter: only subrace and big/small, ignore position type
-            auto looseFilter = [allowedSubraces, &allowedUnitIds,
-                                canPlaceBig](const UnitInfo* info) {
-                bool allowed;
-                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
-                    allowed = true;
-                } else {
-                    allowed = allowedSubraces.count(info->getSubrace())
-                              || allowedUnitIds.count(info->getUnitId());
-                }
-                if (!allowed)
-                    return true;
-                if (!canPlaceBig && info->isBig())
-                    return true;
-                return false;
-            };
-
-            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
-                return contains(mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenUnits,
-                                info->getUnitId());
-            };
-            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
-                return contains(forbiddenIds, info->getUnitId());
-            };
-
-            const UnitInfo* info = pickUnit(rand, {looseFilter, noWrongValue, noForbiddenOnTemplate,
-                                                   noForbiddenOnGroup, noForbiddenUnit});
-            if (info) {
-                unusedValue = value - info->getValue();
-                if (info->isBig()) {
-                    positions.erase(position);
-                    groupUnits[position] = info;
-                    positions.erase(secondPosition);
-                    groupUnits[secondPosition] = info;
-                    maxAdditionalUnits -= 2;
-                } else {
-                    positions.erase(position);
-                    groupUnits[position] = info;
-                    maxAdditionalUnits -= 1;
-                }
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            positions.erase(position);
-            if (canPlaceBig && positions.count(secondPosition)) {
-                positions.erase(secondPosition);
-            }
-        }
-    }
 }
 
 void TemplateZone::createGroupUnits(Group& group, const GroupUnits& groupUnits)
@@ -2101,9 +1574,14 @@ Village* TemplateZone::placeCity(const Position& position, const CityInfo& cityI
     placeObject(std::move(village), position);
     clearEntrance(*villagePtr);
 
-    std::string uid = generateUid("CITY");
-    villagePtr->setUid(uid);
-    mapGenerator->cityUids[uid] = villagePtr->getId();
+    std::string autoUid = generateUid("CITY");
+    std::string finalUid = resolveUid(cityInfo.uid, autoUid, 1, 1);
+
+    villagePtr->setUid(finalUid);
+    mapGenerator->uids[autoUid] = villagePtr->getId();
+    if (!cityInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = villagePtr->getId();
+    }
 
     LocationInfo loc = cityInfo.location;
     loc.uid = villagePtr->getUid();
@@ -2173,9 +1651,10 @@ Village* TemplateZone::placeCity(const Position& position, const CityInfo& cityI
         }
 
         int remainingSlots = cityInfo.tier;
-        createGroup(unusedValue, positions, units, values, cityInfo.garrison.subraceTypes,
+        mapGenerator->createGroup(unusedValue, positions, units, values, cityInfo.garrison.subraceTypes,
                     allowedUnitIds, cityInfo.garrison.forbiddenIds, remainingSlots);
-        tightenGroup(unusedValue, positions, units, cityInfo.garrison.subraceTypes, allowedUnitIds,
+        mapGenerator->tightenGroup(unusedValue, positions, units, cityInfo.garrison.subraceTypes,
+                                   allowedUnitIds,
                      cityInfo.garrison.forbiddenIds, remainingSlots);
         createGroupUnits(villagePtr->getGroup(), units);
     }
@@ -2214,9 +1693,9 @@ Village* TemplateZone::placeCity(const Position& position, const CityInfo& cityI
 
         std::string stackUid = villagePtr->getUid() + "_STACK";
         stack->setUid(stackUid);
-        mapGenerator->stackUids[stackUid] = stack->getId();
+        mapGenerator->uids[stackUid] = stack->getId();
 
-        LocationInfo loc;
+        LocationInfo loc = cityInfo.stack.location;
         loc.uid = stackUid;
         loc.position = stack->getPosition();
         locationsInfo.push_back(loc);
@@ -2262,16 +1741,22 @@ Site* TemplateZone::placeMerchant(const Position& position, const MerchantInfo& 
         createLandPatch(position, {3, 3}, 80, 2);
     }
 
-    std::string uid = generateUid("MERCHANT");
+    std::string autoUid = generateUid("MERCHANT");
+    std::string finalUid = resolveUid(merchantInfo.uid, autoUid, 1, 1);
 
     auto merchantPtr{merchant.get()};
     placeObject(std::move(merchant), position);
-    guardObject(*merchantPtr, merchantInfo.guard, uid);
+    guardObject(*merchantPtr, merchantInfo.guard, finalUid);
 
-    LocationInfo loc;
-    loc.uid = uid;
+    LocationInfo loc = merchantInfo.location;
+    loc.uid = finalUid;
     loc.position = merchantPtr->getEntrance();
     locationsInfo.push_back(loc);
+
+    mapGenerator->uids[autoUid] = merchantPtr->getId();
+    if (!merchantInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = merchantPtr->getId();
+    }
 
     return merchantPtr;
 }
@@ -2365,20 +1850,22 @@ Site* TemplateZone::placeMage(const Position& position, const MageInfo& mageInfo
         mage->addSpell(spell);
     }
 
-    std::string uid = generateUid("MAGE");
-
-    if (mapGenerator->map->getTile(position).ground == GroundType::Water) {
-        createLandPatch(position, {3, 3}, 80, 2);
-    }
+    std::string autoUid = generateUid("MAGE");
+    std::string finalUid = resolveUid(mageInfo.uid, autoUid, 1, 1);
 
     auto magePtr{mage.get()};
     placeObject(std::move(mage), position);
-    guardObject(*magePtr, mageInfo.guard, uid);
+    guardObject(*magePtr, mageInfo.guard, finalUid);
 
-    LocationInfo loc;
-    loc.uid = uid;
+    LocationInfo loc = mageInfo.location;
+    loc.uid = finalUid;
     loc.position = magePtr->getEntrance();
     locationsInfo.push_back(loc);
+
+    mapGenerator->uids[autoUid] = magePtr->getId();
+    if (!mageInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = magePtr->getId();
+    }
 
     return magePtr;
 }
@@ -2486,16 +1973,22 @@ Site* TemplateZone::placeMercenary(const Position& position, const MercenaryInfo
         createLandPatch(position, {3, 3}, 80, 2);
     }
 
-    std::string uid = generateUid("MERCENARY");
+    std::string autoUid = generateUid("MERCENARY");
+    std::string finalUid = resolveUid(mercInfo.uid, autoUid, 1, 1);
 
     auto mercPtr{mercenary.get()};
     placeObject(std::move(mercenary), position);
-    guardObject(*mercPtr, mercInfo.guard, uid);
+    guardObject(*mercPtr, mercInfo.guard, finalUid);
 
-    LocationInfo loc;
-    loc.uid = uid;
+    LocationInfo loc = mercInfo.location;
+    loc.uid = finalUid;
     loc.position = mercPtr->getEntrance();
     locationsInfo.push_back(loc);
+
+    mapGenerator->uids[autoUid] = mercPtr->getId();
+    if (!mercInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = mercPtr->getId();
+    }
 
     return mercPtr;
 }
@@ -2528,16 +2021,22 @@ Site* TemplateZone::placeTrainer(const Position& position, const TrainerInfo& tr
         createLandPatch(position, {3, 3}, 80, 2);
     }
 
-    std::string uid = generateUid("TRAINER");
+    std::string autoUid = generateUid("TRAINER");
+    std::string finalUid = resolveUid(trainerInfo.uid, autoUid, 1, 1);
 
     auto trainerPtr{trainer.get()};
     placeObject(std::move(trainer), position);
-    guardObject(*trainerPtr, trainerInfo.guard, uid);
+    guardObject(*trainerPtr, trainerInfo.guard, finalUid);
 
-    LocationInfo loc;
-    loc.uid = uid;
+    LocationInfo loc = trainerInfo.location;
+    loc.uid = finalUid;
     loc.position = trainerPtr->getEntrance();
     locationsInfo.push_back(loc);
+
+    mapGenerator->uids[autoUid] = trainerPtr->getId();
+    if (!trainerInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = trainerPtr->getId();
+    }
 
     return trainerPtr;
 }
@@ -2583,16 +2082,22 @@ Site* TemplateZone::placeMarket(const Position& position, const ResourceMarketIn
         createLandPatch(position, {3, 3}, 80, 2);
     }
 
-    std::string uid = generateUid("MARKET");
+    std::string autoUid = generateUid("MARKET");
+    std::string finalUid = resolveUid(marketInfo.uid, autoUid, 1, 1);
 
     auto marketPtr{market.get()};
     placeObject(std::move(market), position);
-    guardObject(*marketPtr, marketInfo.guard, uid);
+    guardObject(*marketPtr, marketInfo.guard, finalUid);
 
-    LocationInfo loc;
-    loc.uid = uid;
+    LocationInfo loc = marketInfo.location;
+    loc.uid = finalUid;
     loc.position = marketPtr->getEntrance();
     locationsInfo.push_back(loc);
+
+    mapGenerator->uids[autoUid] = marketPtr->getId();
+    if (!marketInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = marketPtr->getId();
+    }
 
     return marketPtr;
 }
@@ -2634,9 +2139,11 @@ Ruin* TemplateZone::placeRuin(const Position& position, const RuinInfo& ruinInfo
         }
 
         int remainingSlots = 6;
-        createGroup(unusedValue, positions, units, values, ruinInfo.guard.subraceTypes,
+        mapGenerator->createGroup(unusedValue, positions, units, values,
+                                  ruinInfo.guard.subraceTypes,
                     allowedUnitIds, ruinInfo.guard.forbiddenIds, remainingSlots);
-        tightenGroup(unusedValue, positions, units, ruinInfo.guard.subraceTypes, allowedUnitIds,
+        mapGenerator->tightenGroup(unusedValue, positions, units, ruinInfo.guard.subraceTypes,
+                                   allowedUnitIds,
                      ruinInfo.guard.forbiddenIds, remainingSlots);
 
         createGroupUnits(ruin->getGroup(), units);
@@ -2656,9 +2163,17 @@ Ruin* TemplateZone::placeRuin(const Position& position, const RuinInfo& ruinInfo
     auto ruinPtr{ruin.get()};
     placeObject(std::move(ruin), position);
 
-    std::string uid = generateUid("RUIN");
-    LocationInfo loc;
-    loc.uid = uid;
+    std::string autoUid = generateUid("RUIN");
+    std::string finalUid = resolveUid(ruinInfo.uid, autoUid, 1, 1);
+
+    ruinPtr->setUid(finalUid);
+    mapGenerator->uids[autoUid] = ruinPtr->getId();
+    if (!ruinInfo.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = ruinPtr->getId();
+    }
+
+    LocationInfo loc = ruinInfo.location;
+    loc.uid = finalUid;
     loc.position = ruinPtr->getEntrance();
     locationsInfo.push_back(loc);
 
@@ -2706,9 +2221,9 @@ Stack* TemplateZone::placeZoneGuard(const Position& position,
     std::string guardUid = "ZONES_" + std::to_string(id) + "_" + std::to_string(connectedZoneId)
                            + "_GUARD_" + std::to_string(counter);
     stackPtr->setUid(guardUid);
-    mapGenerator->stackUids[guardUid] = stackPtr->getId();
+    mapGenerator->uids[guardUid] = stackPtr->getId();
 
-    LocationInfo loc;
+    LocationInfo loc = guardInfo.location;
     loc.uid = guardUid;
     loc.position = position;
     locationsInfo.push_back(loc);
@@ -3647,9 +3162,10 @@ void TemplateZone::placeCapital()
             }
         }
 
-        createGroup(unusedValue, positions, units, values, garrison.subraceTypes,
+       mapGenerator->createGroup(unusedValue, positions, units, values, garrison.subraceTypes,
                     allowedUnitIds, garrison.forbiddenIds, remainingSlots);
-        tightenGroup(unusedValue, positions, units, garrison.subraceTypes, allowedUnitIds,
+        mapGenerator->tightenGroup(unusedValue, positions, units, garrison.subraceTypes,
+                                   allowedUnitIds,
                      garrison.forbiddenIds, remainingSlots);
         createGroupUnits(capitalCity->getGroup(), units);
     }
@@ -3693,9 +3209,13 @@ void TemplateZone::placeCapital()
     // All roads lead to tile near capital entrance
     setPosition(fort->getEntrance() + Position(1, 1));
 
-    std::string uid = generateUid("CAPITAL");
-    fort->setUid(uid);
-    mapGenerator->cityUids[uid] = fort->getId();
+    std::string autoUid = generateUid("CAPITAL");
+    std::string finalUid = resolveUid(capital.uid, autoUid, 1, 1);
+    fort->setUid(finalUid);
+    mapGenerator->uids[autoUid] = fort->getId();
+    if (!capital.uid.empty() && finalUid != autoUid) {
+        mapGenerator->uids[finalUid] = fort->getId();
+    }
 
     LocationInfo loc = capital.location;
     loc.uid = fort->getUid();
@@ -3706,7 +3226,7 @@ void TemplateZone::placeCapital()
 
     // Starting stack
     if (capital.startingStack) {
-        std::unique_ptr<Stack> startingStack;
+        std::unique_ptr<Stack> stack;
 
         if (!capital.stack.leaderIds.empty()) {
             // Pick leader from list
@@ -3716,7 +3236,8 @@ void TemplateZone::placeCapital()
 
             std::vector<std::size_t> unitValues = {std::numeric_limits<std::size_t>::max()};
             std::size_t unusedValue = 0, valuesConsumed = 0;
-            const UnitInfo* leaderInfo = pickStackLeader(unusedValue, valuesConsumed, unitValues,
+            const UnitInfo* leaderInfo = mapGenerator->pickStackLeader(unusedValue, valuesConsumed,
+                                                                       unitValues,
                                                          info.leaderIds);
 
             if (!leaderInfo) {
@@ -3732,20 +3253,38 @@ void TemplateZone::placeCapital()
             mapGenerator->insertObject(std::move(leader));
 
             auto stackId = mapGenerator->createId(CMidgardID::Type::Stack);
-            startingStack = std::make_unique<Stack>(stackId);
-            startingStack->addLeader(leaderId, 2, leaderInfo->isBig());
-            startingStack->setMove(leaderInfo->getMove());
-            startingStack->setOrder(OrderType::Normal);
+            stack = std::make_unique<Stack>(stackId);
+            stack->addLeader(leaderId, 2, leaderInfo->isBig());
+            stack->setMove(leaderInfo->getMove());
+            stack->setOrder(OrderType::Normal);
+
+            // Create loot
+            auto stackLoot{createLoot(capital.stack.groupInfo.loot)};
+            auto& stackInventory{stack->getInventory()};
+
+            for (const auto& [id, amount] : stackLoot) {
+                for (int i = 0; i < amount; ++i) {
+                    auto itemId{mapGenerator->createId(CMidgardID::Type::Item)};
+                    auto item{std::make_unique<Item>(itemId)};
+                    item->setItemType(id);
+
+                    mapGenerator->insertObject(std::move(item));
+                    stackInventory.add(itemId);
+                }
+            }
 
             // Add modifiers
-            for (auto modifierId : info.leaderModifiers) {
-                Unit* leaderUnit = mapGenerator->map->find<Unit>(leaderId);
-                if (leaderUnit)
-                    leaderUnit->addModifier(modifierId);
+            if (!capital.stack.leaderModifiers.empty()) {
+                Unit* leader{mapGenerator->map->find<Unit>(stack->getLeader())};
+                if (leader) {
+                    for (auto modifierId : capital.stack.leaderModifiers) {
+                        leader->addModifier(modifierId);
+                    }
+                }
             }
 
             // Add equipment
-            createStackEquipment(info, startingStack.get());
+            createStackEquipment(capital.stack, stack.get());
 
         } else {
             // Create default leader
@@ -3760,26 +3299,26 @@ void TemplateZone::placeCapital()
             mapGenerator->insertObject(std::move(leader));
 
             auto stackId{mapGenerator->createId(CMidgardID::Type::Stack)};
-            startingStack = std::make_unique<Stack>(stackId);
-            startingStack->addLeader(leaderId, 2, leaderInfo->isBig());
-            startingStack->setMove(leaderInfo->getMove());
-            startingStack->setOrder(OrderType::Normal);
+            stack = std::make_unique<Stack>(stackId);
+            stack->addLeader(leaderId, 2, leaderInfo->isBig());
+            stack->setMove(leaderInfo->getMove());
+            stack->setOrder(OrderType::Normal);
         }
 
         std::string stackUid = fort->getUid() + "_STACK";
-        startingStack->setUid(stackUid);
-        mapGenerator->stackUids[stackUid] = startingStack->getId();
+        stack->setUid(stackUid);
+        mapGenerator->uids[stackUid] = stack->getId();
 
         LocationInfo stackLoc;
         stackLoc.uid = stackUid;
         stackLoc.position = fort->getPosition();
         locationsInfo.push_back(stackLoc);
 
-        startingStack->setOwner(ownerId);
-        startingStack->setSubrace(subraceId);
-        startingStack->setInside(capitalId);
-        fort->setStack(startingStack->getId());
-        placeObject(std::move(startingStack), fort->getPosition());
+        stack->setOwner(ownerId);
+        stack->setSubrace(subraceId);
+        stack->setInside(capitalId);
+        fort->setStack(stack->getId());
+        placeObject(std::move(stack), fort->getPosition());
     }
 
     // If there are known spells specified for player, add them
@@ -4166,12 +3705,19 @@ void TemplateZone::placeStacks()
             }
             randomStacks[stackIndex] = stack.get();
 
-            std::string uid = generateUid("STACK", "", stackGroup.groupIndex, stackIndex + 1);
-            stack->setUid(uid);
-            mapGenerator->stackUids[uid] = stack->getId();
+            std::string autoUid = generateUid("STACK", "", stackGroup.groupIndex, stackIndex + 1);
+            std::string finalUid = resolveUid(stackGroup.uid, autoUid,
+                                              static_cast<int>(stackIndex + 1),
+                                              static_cast<int>(stackGroup.count));
+
+            stack->setUid(finalUid);
+            mapGenerator->uids[autoUid] = stack->getId();
+            if (!stackGroup.uid.empty() && finalUid != autoUid) {
+                mapGenerator->uids[finalUid] = stack->getId();
+            }
 
             LocationInfo loc = randomStackInfo.location;
-            loc.uid = stack->getUid();
+            loc.uid = finalUid;
             loc.position = positions[positionIndex];
             locationsInfo.push_back(loc);
 
@@ -4304,13 +3850,19 @@ void TemplateZone::placeBags()
                     auto bag{placeBag(position)};
                     bag->setAiPriority(bagInfo.aiPriority);
 
-                    std::string uid = generateUid("BAGS", "", bagInfo.groupIndex, i + 1);
+                    std::string autoUid = generateUid("BAGS", "", bagInfo.groupIndex, i + 1);
+                    std::string finalUid = resolveUid(bagInfo.uid, autoUid, static_cast<int>(i + 1),
+                                                      static_cast<int>(bagInfo.count));
+
+                    mapGenerator->uids[autoUid] = bag->getId();
+                    if (!bagInfo.uid.empty() && finalUid != autoUid) {
+                        mapGenerator->uids[finalUid] = bag->getId();
+                    }
+
                     LocationInfo loc;
-                    loc.uid = uid;
+                    loc.uid = finalUid;
                     loc.position = bag->getEntrance();
                     locationsInfo.push_back(loc);
-
-                    placedBags.push_back(std::move(bag));
 
                     break;
                 }
@@ -4340,6 +3892,106 @@ void TemplateZone::placeLocations()
         placeLocation(locInfo);
     }
     locationsInfo.clear();
+}
+
+void TemplateZone::placeLandmarks()
+{
+    auto& rand{mapGenerator->randomGenerator};
+    const auto& allLandmarks{getGameInfo()->getLandmarksInfo()};
+    const auto& globalForbidden{
+        mapGenerator->mapGenOptions.mapTemplate->settings.forbiddenLandmarks};
+
+    for (const auto& landmarkInfo : landmarks) {
+        std::vector<const ::rsg::LandmarkInfo*> candidates;
+        candidates.reserve(allLandmarks.size());
+
+        for (const auto& [id, infoPtr] : allLandmarks) {
+            const auto* info{infoPtr.get()};
+            const auto typeId{info->getLandmarkId()};
+
+            if (contains(globalForbidden, typeId)) {
+                continue;
+            }
+
+            if (contains(landmarkInfo.forbiddenIds, typeId)) {
+                continue;
+            }
+
+            if (!landmarkInfo.typeIds.empty() && landmarkInfo.typeIds.count(typeId) == 0) {
+                continue;
+            }
+
+            if (!landmarkInfo.landmarkTypes.empty()
+                && landmarkInfo.landmarkTypes.count(info->getLandmarkType()) == 0) {
+                continue;
+            }
+
+            const auto& size{info->getSize()};
+            if (size.x < landmarkInfo.minSize.x || size.y < landmarkInfo.minSize.y) {
+                continue;
+            }
+            if (landmarkInfo.maxSize.x > 0 && size.x > landmarkInfo.maxSize.x) {
+                continue;
+            }
+            if (landmarkInfo.maxSize.y > 0 && size.y > landmarkInfo.maxSize.y) {
+                continue;
+            }
+
+            candidates.push_back(info);
+        }
+
+        if (candidates.empty()) {
+            std::stringstream msg;
+            msg << "No landmark matches filter in zone " << id;
+            throw TemplateException(msg.str());
+        }
+
+        const auto* picked{*getRandomElement(candidates, rand)};
+        const Position size{picked->getSize()};
+
+        MapElement mapElement{size};
+        Position position;
+        const int minDistance{size.x * 2};
+
+        while (true) {
+            if (!findPlaceForObject(mapElement, minDistance, position)) {
+                throw LackOfSpaceException(std::string("Failed to place landmark in zone ")
+                                           + std::to_string(id) + " due to lack of space");
+            }
+
+            if (tryToPlaceObjectAndConnectToPath(mapElement, position)
+                == ObjectPlacingResult::Success) {
+
+                auto landmarkId{mapGenerator->createId(CMidgardID::Type::Landmark)};
+                auto landmark{std::make_unique<Landmark>(landmarkId, size)};
+                landmark->setTypeId(picked->getLandmarkId());
+                if (!landmarkInfo.description.empty()) {
+                    landmark->setDescription(landmarkInfo.description);
+                }
+
+                auto landmarkPtr{landmark.get()};
+                placeObject(std::move(landmark), position);
+
+                std::string autoUid = generateUid("LANDMARK");
+                std::string finalUid = resolveUid(landmarkInfo.uid, autoUid, 1, 1);
+
+                landmarkPtr->setUid(finalUid);
+                mapGenerator->uids[autoUid] = landmarkPtr->getId();
+                mapGenerator->placedLandmarkTypes[landmarkPtr->getId()] = picked->getLandmarkId();
+
+                if (!landmarkInfo.uid.empty() && finalUid != autoUid) {
+                    mapGenerator->uids[finalUid] = landmarkPtr->getId();
+                }
+
+                LocationInfo loc = landmarkInfo.location;
+                loc.uid = finalUid;
+                loc.position = position;
+                locationsInfo.push_back(loc);
+
+                break;
+            }
+        }
+    }
 }
 
 bool TemplateZone::createRequiredObjects()
@@ -4985,36 +4637,14 @@ void TemplateZone::placeLocation(const LocationInfo& info)
     if (info.uid.empty()) {
         return;
     }
-    if (mapGenerator->isLocationNameUsed(info.uid)) {
-        std::cout << "Duplicate location name " << info.uid << " skipped" << std::endl;
-        return;
-    }
-    if (!mapGenerator->map->isInTheMap(info.position)) {
-        std::cout << "Location " << info.uid << " position " << info.position
-                  << " is out of map bounds, skipped" << std::endl;
-        return;
-    }
-    if (!info.position.isValid()) {
-        std::cout << "Location " << info.uid << " has invalid position, skipped" << std::endl;
-        return;
-    }
 
-    auto locId = mapGenerator->createId(CMidgardID::Type::Location);
-    auto loc = std::make_unique<Location>(locId);
     std::string uid = "LOC_" + info.uid;
-    loc->setUid(uid);
-    loc->setPosition(info.position);
-    loc->setSize(info.size);
-
-    CMidgardID savedId = loc->getId();
-    mapGenerator->insertObject(std::move(loc));
-    mapGenerator->registerLocationName(uid);
-    mapGenerator->locationUids[uid] = savedId;
+    mapGenerator->createLocation(uid, info.position, info.size);
 }
 
 void TemplateZone::assignOrderTargets()
 {
-    for (auto& [uid, stackId] : mapGenerator->stackUids) {
+    for (auto& [uid, stackId] : mapGenerator->uids) {
         auto* stack = dynamic_cast<Stack*>(mapGenerator->map->find(stackId));
         if (!stack)
             continue;
@@ -5025,21 +4655,9 @@ void TemplateZone::assignOrderTargets()
 
         CMidgardID targetId = emptyId;
 
-        auto locIt = mapGenerator->locationUids.find(targetUid);
-        if (locIt != mapGenerator->locationUids.end())
-            targetId = locIt->second;
-
-        if (targetId == emptyId) {
-            auto cityIt = mapGenerator->cityUids.find(targetUid);
-            if (cityIt != mapGenerator->cityUids.end())
-                targetId = cityIt->second;
-        }
-
-        if (targetId == emptyId) {
-            auto stackIt = mapGenerator->stackUids.find(targetUid);
-            if (stackIt != mapGenerator->stackUids.end())
-                targetId = stackIt->second;
-        }
+        auto obj = mapGenerator->uids.find(targetUid);
+        if (obj != mapGenerator->uids.end())
+            targetId = obj->second;
 
         if (targetId != emptyId) {
             stack->setOrderTargetId(targetId);

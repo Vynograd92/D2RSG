@@ -61,6 +61,9 @@ public:
 
     void serializeBase64(const char* name, const uint8_t* data, size_t size);
 
+    void writeRaw(const char* value);
+    void writeRaw(uint32_t value);
+
 private:
     void serializeName(const char* name);
     void serializeString(const char* value, std::size_t bytesToWrite);

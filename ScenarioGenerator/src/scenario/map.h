@@ -171,6 +171,11 @@ public:
         return scenarioVariables;
     }
 
+    const ScenarioVariables* getScenarioVariables() const
+    {
+        return scenarioVariables;
+    }
+
     Diplomacy* getDiplomacy()
     {
         return diplomacy;

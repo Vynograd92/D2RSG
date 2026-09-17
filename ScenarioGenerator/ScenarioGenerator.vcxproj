@@ -17,6 +17,7 @@
     <ClInclude Include="src\currency.h" />
     <ClInclude Include="src\decoration.h" />
     <ClInclude Include="src\enums.h" />
+    <ClInclude Include="src\eventinfo.h" />
     <ClInclude Include="src\exceptions.h" />
     <ClInclude Include="src\gameinfo.h" />
     <ClInclude Include="src\generatorsettings.h" />
@@ -38,6 +39,7 @@
     <ClInclude Include="src\scenario\capital.h" />
     <ClInclude Include="src\scenario\crystal.h" />
     <ClInclude Include="src\scenario\diplomacy.h" />
+    <ClInclude Include="src\scenario\event.h" />
     <ClInclude Include="src\scenario\fog.h" />
     <ClInclude Include="src\scenario\fortification.h" />
     <ClInclude Include="src\scenario\group.h" />
@@ -69,6 +71,7 @@
     <ClInclude Include="src\scenario\spelleffects.h" />
     <ClInclude Include="src\scenario\stack.h" />
     <ClInclude Include="src\scenario\stackdestroyed.h" />
+    <ClInclude Include="src\scenario\stacktemplate.h" />
     <ClInclude Include="src\scenario\subrace.h" />
     <ClInclude Include="src\scenario\talismancharges.h" />
     <ClInclude Include="src\scenario\trainer.h" />
@@ -107,6 +110,7 @@
     <ClCompile Include="src\scenario\capital.cpp" />
     <ClCompile Include="src\scenario\crystal.cpp" />
     <ClCompile Include="src\scenario\diplomacy.cpp" />
+    <ClCompile Include="src\scenario\event.cpp" />
     <ClCompile Include="src\scenario\fog.cpp" />
     <ClCompile Include="src\scenario\fortification.cpp" />
     <ClCompile Include="src\scenario\group.cpp" />
@@ -136,6 +140,7 @@
     <ClCompile Include="src\scenario\spelleffects.cpp" />
     <ClCompile Include="src\scenario\stack.cpp" />
     <ClCompile Include="src\scenario\stackdestroyed.cpp" />
+    <ClCompile Include="src\scenario\stacktemplate.cpp" />
     <ClCompile Include="src\scenario\subrace.cpp" />
     <ClCompile Include="src\scenario\talismancharges.cpp" />
     <ClCompile Include="src\scenario\turnsummary.cpp" />

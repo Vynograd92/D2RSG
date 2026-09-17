@@ -48,8 +48,24 @@ public:
         landmarkTypeId = typeId;
     }
 
+    void setDescription(const std::string& value)
+    {
+        description = value;
+    }
+
+    void setUid(const std::string& value)
+    {
+        uid = value;
+    }
+    const std::string& getUid() const
+    {
+        return uid;
+    }
+
 private:
     CMidgardID landmarkTypeId;
+    std::string description;
+    std::string uid;
 };
 
 } // namespace rsg

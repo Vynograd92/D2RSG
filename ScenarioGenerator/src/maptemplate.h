@@ -20,6 +20,7 @@
 #pragma once
 
 #include "gameinfo.h"
+#include "eventinfo.h"
 #include "zoneoptions.h"
 #include <memory>
 #include <set>
@@ -35,6 +36,7 @@ struct MapTemplateSettings
     std::set<CMidgardID> forbiddenUnits;
     std::set<CMidgardID> forbiddenItems;
     std::set<CMidgardID> forbiddenSpells;
+    std::set<CMidgardID> forbiddenLandmarks;
     std::vector<RaceType> races; // Races chosen by player before generation
     std::string name;
     std::string description;
@@ -132,6 +134,23 @@ struct MapTemplateScenarioVariables
     std::vector<ScenarioVariables> scenarioVariables;
 };
 
+struct StackTemplateUnitInfo
+{
+    CMidgardID unitId;
+    std::uint8_t level{1};
+};
+
+struct StackTemplateInfo
+{
+    std::string uid;
+    StackInfo stack;
+};
+
+struct MapTemplateStackTemplates
+{
+    std::vector<StackTemplateInfo> stackTemplates;
+};
+
 // Describes custom subraces
 struct MapTemplatCustomSubraceInfo
 {
@@ -153,9 +172,12 @@ struct MapTemplateContents
 
     Zones zones;
     std::vector<ZoneConnection> connections;
+    std::vector<EventInfo> events;
     MapTemplateDiplomacy diplomacy;
     MapTemplateScenarioVariables scenarioVariables;
+    MapTemplateStackTemplates stackTemplates;
     MapTemplatCustomSubraceInfo customSubraces;
+
 };
 
 // Random scenario generator template

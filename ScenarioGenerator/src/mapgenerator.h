@@ -19,11 +19,14 @@
 
 #pragma once
 
+#include "eventinfo.h"
 #include "gameinfo.h"
+#include "maptemplate.h"
 #include "randomgenerator.h"
 #include "scenario/item.h"
 #include "scenario/map.h"
 #include "tileinfo.h"
+#include "unitpicker.h"
 #include "zoneplacer.h"
 #include <functional>
 #include <vector>
@@ -126,6 +129,8 @@ public:
     void createRoads();
     void createRoadObjects(const std::set<Position>& roads);
 
+    void createEvents();
+
     // Returns global lord id for specified race
     CMidgardID getLordId(RaceType race) const
     {
@@ -187,6 +192,52 @@ public:
         usedLocationNames.insert(name);
     }
 
+    int getVariableId(const std::string& name) const;
+
+    void resolveWinEffect(EventEffectInfo& eff) const;
+    void resolveCastSpellEffect(EventEffectInfo& eff) const;
+
+    struct StackComposition
+    {
+        const UnitInfo* leader{nullptr};
+        std::size_t leaderPosition{2};
+        GroupUnits units{{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
+    };
+    
+    const UnitInfo* pickStackLeader(std::size_t& unusedValue,
+                                    std::size_t& valuesConsumed,
+                                    const std::vector<std::size_t>& unitValues,
+                                    std::set<CMidgardID> leaderIds);
+
+    const UnitInfo* createStackLeader(std::size_t& unusedValue,
+                                      std::size_t& valuesConsumed,
+                                      const std::vector<std::size_t>& unitValues,
+                                      const std::set<SubRaceType>& allowedSubraces,
+                                      const std::set<CMidgardID>& allowedUnitIds,
+                                      const std::set<CMidgardID>& forbiddenIds);
+
+    void createGroup(std::size_t& unusedValue,
+                     std::set<int>& positions,
+                     GroupUnits& groupUnits,
+                     const std::vector<std::size_t>& unitValues,
+                     const std::set<SubRaceType>& allowedSubraces,
+                     const std::set<CMidgardID>& allowedUnitIds,
+                     const std::set<CMidgardID>& forbiddenIds,
+                     int& remainingSlots);
+
+    void tightenGroup(std::size_t& unusedValue,
+                      std::set<int>& positions,
+                      GroupUnits& groupUnits,
+                      const std::set<SubRaceType>& allowedSubraces,
+                      const std::set<CMidgardID>& allowedUnitIds,
+                      const std::set<CMidgardID>& forbiddenIds,
+                      int maxAdditionalUnits);
+
+    void createLocation(const std::string& uid, const Position& position, LocationSize size);
+
+    StackComposition generateStackComposition(const StackInfo& info, bool neutralOwner);
+    void createStackTemplates();
+
     bool isDebugMode() const
     {
         return debug;
@@ -208,9 +259,8 @@ public:
     std::map<SubRaceType, CMidgardID> subraceCache;
     std::size_t zonesTotal{}; // Zones with capital town only
     std::set<std::string> usedLocationNames;
-    std::unordered_map<std::string, CMidgardID> stackUids;
-    std::unordered_map<std::string, CMidgardID> cityUids;
-    std::unordered_map<std::string, CMidgardID> locationUids;
+    std::unordered_map<std::string, CMidgardID> uids;
+    std::map<CMidgardID, CMidgardID> placedLandmarkTypes;
     bool debug{};
 };
 

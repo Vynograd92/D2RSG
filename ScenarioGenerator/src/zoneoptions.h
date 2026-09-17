@@ -122,6 +122,8 @@ struct StackInfo
     CMidgardID bootsId;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct CityInfo
@@ -154,6 +156,8 @@ struct CityInfo
     int gapMask{0};
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct CapitalInfo
@@ -179,6 +183,8 @@ struct CapitalInfo
     bool startingStack{true};
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct RuinInfo
@@ -195,6 +201,8 @@ struct RuinInfo
     AiPriority aiPriority;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct MerchantInfo
@@ -210,6 +218,8 @@ struct MerchantInfo
     AiPriority aiPriority;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct MageInfo
@@ -233,6 +243,8 @@ struct MageInfo
     std::set<CMidgardID> forbiddenIds;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct MercenaryUnitInfo
@@ -268,6 +280,8 @@ struct MercenaryInfo
     bool duplicate{true};
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct StacksInfo
@@ -286,6 +300,8 @@ struct BagInfo
     AiPriority aiPriority;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct TrainerInfo
@@ -298,6 +314,8 @@ struct TrainerInfo
     AiPriority aiPriority;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 struct ResourceMarketStock
@@ -323,6 +341,27 @@ struct ResourceMarketInfo
     AiPriority aiPriority;
     // Location
     LocationInfo location;
+    // Uid
+    std::string uid;
+};
+
+struct LmarkInfo
+{
+    // Description
+    std::string description;
+    // Specific ids
+    std::set<CMidgardID> typeIds;
+    // Allowed landmark types
+    std::set<LandmarkType> landmarkTypes;
+    // Forbidden ids
+    std::set<CMidgardID> forbiddenIds;
+    // Sizes for filters
+    Position minSize{1, 1};
+    Position maxSize{5, 5};
+    // Location
+    LocationInfo location;
+    // Uid
+    std::string uid;
 };
 
 // Connection between two zones in template
@@ -351,6 +390,7 @@ struct ZoneOptions
     std::vector<TrainerInfo> trainers;          // Trainers
     std::vector<ResourceMarketInfo> markets;    // Resource markets
     std::vector<BagInfo> bagGroups;             // Bags with treasures
+    std::vector<LmarkInfo> landmarks;           // Landmarks
     StacksInfo stacks;                          // Neutral stacks
     CapitalInfo capital;                        // Capital, in case of starting zone
     TemplateZoneId id{0};

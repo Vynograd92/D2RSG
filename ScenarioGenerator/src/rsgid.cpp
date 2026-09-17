@@ -81,7 +81,7 @@ static const std::vector<std::pair<const char*, CMidgardID::Type>> idTypes{
     {"DP", CMidgardID::Type::Diplomacy},
     {"ST", CMidgardID::Type::SpellCast},
     {"LO", CMidgardID::Type::Location},
-    {"ST", CMidgardID::Type::StackTemplate},
+    {"TM", CMidgardID::Type::StackTemplate},
     {"EV", CMidgardID::Type::Event},
     {"SD", CMidgardID::Type::StackDestroyed},
     {"TC", CMidgardID::Type::TalismanCharges},

@@ -44,6 +44,8 @@ public:
     void add(std::string name,
         std::uint32_t value);
 
+    int getVariableIndex(const std::string& name) const;
+
 private:
     struct Entry
     {

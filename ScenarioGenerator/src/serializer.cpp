@@ -280,4 +280,21 @@ void Serializer::serializeBase64(const char* name, const uint8_t* data, size_t s
     serialize(name, encoded.c_str());
 }
 
+void Serializer::writeRaw(const char* value)
+{
+    if (!insideRecord) {
+        throw std::runtime_error("Serializer is not in a record");
+    }
+    stream.write(value, std::strlen(value));
+    stream << std::ends;
+}
+
+void Serializer::writeRaw(uint32_t value)
+{
+    if (!insideRecord) {
+        throw std::runtime_error("Serializer is not in a record");
+    }
+    stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
 } // namespace rsg

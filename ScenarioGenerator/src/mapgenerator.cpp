@@ -18,10 +18,14 @@
  */
 
 #include "mapgenerator.h"
+#include "containers.h"
 #include "diplomacy.h"
+#include "event.h"
+#include "eventinfo.h"
 #include "fog.h"
 #include "image.h"
 #include "knownspells.h"
+#include "location.h"
 #include "maptemplate.h"
 #include "player.h"
 #include "playerbuildings.h"
@@ -29,6 +33,9 @@
 #include "scenarioinfo.h"
 #include "scenariovariables.h"
 #include "subrace.h"
+#include "stacktemplate.h"
+#include "texts.h"
+#include "unitpicker.h"
 #include <cassert>
 #include <iostream>
 #include <numeric>
@@ -121,6 +128,8 @@ MapPtr MapGenerator::generate()
 
     setupDiplomacy();
     addScenarioVariables();
+    createStackTemplates();
+    createEvents();
 
     return std::move(map);
 }
@@ -330,6 +339,7 @@ void MapGenerator::addScenarioVariables()
 bool MapGenerator::createDirectConnections()
 {
     std::set<Position> usedConnectionTiles;
+    std::map<std::pair<TemplateZoneId, TemplateZoneId>, int> connectionLocCounters;
 
     for (auto& connection : mapGenOptions.mapTemplate->contents.connections) {
         auto zoneA{zones[connection.zoneFrom]};
@@ -428,6 +438,14 @@ bool MapGenerator::createDirectConnections()
                     continue;
 
                 connectionMade = true;
+                {
+                    auto key = std::make_pair(connection.zoneFrom, connection.zoneTo);
+                    const int counter = ++connectionLocCounters[key];
+                    std::string locUid = "LOC_ZONES_" + std::to_string(connection.zoneFrom) + "_"
+                                         + std::to_string(connection.zoneTo) + "_CONN_"
+                                         + std::to_string(counter);
+                    createLocation(locUid, guardPos, LocationSize::x1);
+                }
                 break;
             }
 
@@ -498,6 +516,16 @@ bool MapGenerator::createDirectConnections()
                 zoneB->addMaskedTile(guardPos);
                 zoneA->addFreePath(guardPos);
                 zoneB->addFreePath(guardPos);
+
+                {
+                    auto key = std::make_pair(connection.zoneFrom, connection.zoneTo);
+                    const int counter = ++connectionLocCounters[key];
+                    std::string locUid = "LOC_ZONES_" + std::to_string(connection.zoneFrom) + "_"
+                                         + std::to_string(connection.zoneTo) + "_CONN_"
+                                         + std::to_string(counter);
+                    createLocation(locUid, guardPos, LocationSize::x1);
+                }
+
                 connectionMade = true;
                 break;
             } else { // size == 1
@@ -536,6 +564,14 @@ bool MapGenerator::createDirectConnections()
                 zoneB->addFreePath(otherPos);
                 usedConnectionTiles.insert(guardPos);
                 connectionMade = true;
+                {
+                    auto key = std::make_pair(connection.zoneFrom, connection.zoneTo);
+                    const int counter = ++connectionLocCounters[key];
+                    std::string locUid = "LOC_ZONES_" + std::to_string(connection.zoneFrom) + "_"
+                                         + std::to_string(connection.zoneTo) + "_CONN_"
+                                         + std::to_string(counter);
+                    createLocation(locUid, guardPos, LocationSize::x1);
+                }
                 break;
             }
         }
@@ -1062,6 +1098,986 @@ const std::set<CMidgardID>* MapGenerator::getCustomSubraceUnits(const std::strin
 {
     auto it = customSubraceUnits.find(uid);
     return (it != customSubraceUnits.end()) ? &it->second : nullptr;
+}
+
+void MapGenerator::createEvents()
+{
+    const auto& events = mapGenOptions.mapTemplate->contents.events;
+
+    if (events.empty()) {
+        return;
+    }
+
+    // Pass 1: create all events and store them, fill uids map
+    std::vector<std::unique_ptr<MidEvent>> createdEvents;
+    createdEvents.reserve(events.size());
+
+    for (const auto& info : events) {
+        auto eventId = createId(CMidgardID::Type::Event);
+        auto event = std::make_unique<MidEvent>(eventId);
+
+        event->setName(info.name);
+        event->setEnabled(info.enabled);
+        event->setOccurOnce(info.occurOnce);
+        event->setChance(info.chance);
+        event->setRaces(info.races);
+        event->setTargetRaces(info.targetRaces);
+
+        if (!info.name.empty()) {
+            uids[info.name] = eventId;
+        }
+
+        createdEvents.push_back(std::move(event));
+    }
+
+    // Pass 2: resolve all condition/effect IDs using the filled uids map
+    for (size_t idx = 0; idx < events.size(); ++idx) {
+        const auto& info = events[idx];
+        auto& event = createdEvents[idx];
+
+        // Helper: resolve uid -> CMidgardID or throw with a clear message
+        auto resolveOrThrow = [&](const std::string& uid, const char* what,
+                                  bool required = true) -> CMidgardID {
+            if (uid.empty()) {
+                if (required) {
+                    throw std::runtime_error("Event '" + info.name + "': missing '" + what
+                                             + "' reference");
+                }
+                return emptyId;
+            }
+            auto it = uids.find(uid);
+            if (it == uids.end()) {
+                throw std::runtime_error("Event '" + info.name + "': " + what + " uid '" + uid
+                                         + "' not found (typo? or object not created?)");
+            }
+            return it->second;
+        };
+
+        // ---------- Conditions ----------
+        for (auto cond : info.conditions) {
+            switch (cond.type) {
+            case EventConditionType::EnterLocation:
+                cond.locationId = resolveOrThrow(cond.locationUid, "location");
+                break;
+
+            case EventConditionType::EnterCity:
+            case EventConditionType::OwnCity:
+                cond.cityId = resolveOrThrow(cond.cityUid, "city");
+                break;
+
+            case EventConditionType::KillStack:
+            case EventConditionType::StackExists:
+            case EventConditionType::StackOwnItem:
+                cond.stackId = resolveOrThrow(cond.stackUid, "stack");
+                break;
+
+            case EventConditionType::StackToLocation:
+                cond.stackId = resolveOrThrow(cond.stackUid, "stack");
+                cond.locationId = resolveOrThrow(cond.locationUid, "location");
+                break;
+
+            case EventConditionType::LeaderToCity:
+                cond.stackId = resolveOrThrow(cond.stackUid, "stack");
+                cond.cityId = resolveOrThrow(cond.cityUid, "city");
+                break;
+
+            case EventConditionType::LootRuin:
+            case EventConditionType::VisitSite:
+                cond.siteId = resolveOrThrow(cond.siteUid, "site");
+                break;
+
+            case EventConditionType::ItemToLocation:
+                cond.locationId = resolveOrThrow(cond.locationUid, "location");
+                // itemId already read directly
+                break;
+
+            default:
+                break;
+            }
+
+            cond.varIndex1 = getVariableId(cond.varName1);
+            cond.varIndex2 = getVariableId(cond.varName2);
+
+            if ((cond.type == EventConditionType::VarInRange
+                 || cond.type == EventConditionType::VariableCmp)
+                && cond.varIndex1 < 0) {
+                throw std::runtime_error("Event '" + info.name + "', condition: variable '"
+                                         + cond.varName1
+                                         + "' not found (declare it in scenarioVariables)");
+            }
+
+            if (cond.type == EventConditionType::VarInRange
+                && (cond.varMode == VarInRangeMode::And || cond.varMode == VarInRangeMode::Or)
+                && cond.varIndex2 < 0) {
+                throw std::runtime_error("Event '" + info.name + "', condition: variable '"
+                                         + cond.varName2
+                                         + "' not found (declare it in scenarioVariables)");
+            }
+
+            cond.playerId1 = getPlayerId(cond.raceA);
+            cond.playerId2 = getPlayerId(cond.raceB);
+            event->addCondition(cond);
+        }
+
+        // ---------- Effects ----------
+        for (auto eff : info.effects) {
+            // Location-based effects
+            if (eff.type == EventEffectType::CreateStack
+                || eff.type == EventEffectType::CastSpellLoc || eff.type == EventEffectType::Fog
+                || eff.type == EventEffectType::RemoveMountain
+                || eff.type == EventEffectType::ChangeTerrain
+                || eff.type == EventEffectType::MoveStack) {
+                eff.locationId = resolveOrThrow(eff.locationUid, "location");
+            }
+
+            // Stack-based effects
+            if (eff.type == EventEffectType::ChangeOwner || eff.type == EventEffectType::ChangeOrder
+                || eff.type == EventEffectType::RemoveStack
+                || eff.type == EventEffectType::MoveBeside || eff.type == EventEffectType::Battle) {
+                eff.stackId = resolveOrThrow(eff.stackUid, "stack");
+            }
+
+            // MoveStack — stack optional (empty = activator)
+            if (eff.type == EventEffectType::MoveStack) {
+                eff.stackId = resolveOrThrow(eff.stackUid, "stack", /*required*/ false);
+            }
+
+            // CreateStack — template
+            if (eff.type == EventEffectType::CreateStack) {
+                eff.stackTemplateId = resolveOrThrow(eff.stackTemplateUid, "stack template");
+            }
+
+            // Landmark
+            if (eff.type == EventEffectType::RemoveLmark
+                || eff.type == EventEffectType::ChangeLandmark) {
+                eff.landmarkId = resolveOrThrow(eff.landmarkUid, "landmark");
+            }
+
+            // ChangeOrder target (optional)
+            if (eff.type == EventEffectType::ChangeOrder) {
+                eff.targetId = resolveOrThrow(eff.targetUid, "order target", false);
+            }
+
+            // EnableEvent
+            if (eff.type == EventEffectType::EnableEvent) {
+                eff.eventId = resolveOrThrow(eff.idEvent, "event", false);
+            }
+
+            // ChangeOwner - subrace
+            if (eff.type == EventEffectType::ChangeOwner) {
+                if (!eff.subraceUid.empty()) {
+                    eff.subraceId = getSubraceId(eff.subraceUid);
+                    if (eff.subraceId == emptyId) {
+                        throw std::runtime_error("Event '" + info.name + "': custom subrace uid '"
+                                                 + eff.subraceUid
+                                                 + "' not found (declare it in customSubraces)");
+                    }
+                } else if (eff.subrace == SubRaceType::Custom) {
+                    eff.subraceId = emptyId;
+                } else {
+                    eff.subraceId = getSubraceId(eff.subrace);
+                }
+            }
+
+            // ChangeLandmark - pick new type
+            if (eff.type == EventEffectType::ChangeLandmark) {
+                auto curIt = placedLandmarkTypes.find(eff.landmarkId);
+                if (curIt == placedLandmarkTypes.end()) {
+                    throw std::runtime_error("Event '" + info.name + "': landmark uid '"
+                                             + eff.landmarkUid
+                                             + "' was not placed by this generator");
+                }
+
+                const auto& allLandmarks = getGameInfo()->getLandmarksInfo();
+                auto curTypeIt = allLandmarks.find(curIt->second);
+                if (curTypeIt == allLandmarks.end()) {
+                    throw std::runtime_error("Event '" + info.name
+                                             + "': current landmark type not found");
+                }
+                const Position requiredSize = curTypeIt->second->getSize();
+
+                std::vector<const LandmarkInfo*> candidates;
+                for (const auto& [typeId, infoPtr] : allLandmarks) {
+                    const auto* li = infoPtr.get();
+                    const auto& size = li->getSize();
+                    if (size.x != requiredSize.x || size.y != requiredSize.y)
+                        continue;
+                    if (!eff.landmarkTypeIds.empty() && eff.landmarkTypeIds.count(typeId) == 0)
+                        continue;
+                    if (!eff.landmarkTypes.empty()
+                        && eff.landmarkTypes.count(li->getLandmarkType()) == 0)
+                        continue;
+                    if (contains(eff.landmarkForbiddenIds, typeId))
+                        continue;
+                    candidates.push_back(li);
+                }
+                if (candidates.empty()) {
+                    throw std::runtime_error("Event '" + info.name + "': no landmark type of size "
+                                             + std::to_string(requiredSize.x) + "x"
+                                             + std::to_string(requiredSize.y) + " matches filter");
+                }
+                const auto* picked = *getRandomElement(candidates, randomGenerator);
+                eff.landmarkTypeId = picked->getLandmarkId();
+            }
+
+            // Win
+            if (eff.type == EventEffectType::Win) {
+                resolveWinEffect(eff);
+            }
+
+            // ModifyVariable
+            if (eff.type == EventEffectType::ModifyVariable) {
+                eff.varIndex = getVariableId(eff.varName);
+                if (eff.varIndex < 0) {
+                    throw std::runtime_error("Event '" + info.name + "': variable '" + eff.varName
+                                             + "' not found (declare it in scenarioVariables)");
+                }
+            }
+
+            eff.playerId1 = getPlayerId(eff.raceA);
+            eff.playerId2 = getPlayerId(eff.raceB);
+
+            if (eff.type == EventEffectType::CastSpell
+                || eff.type == EventEffectType::CastSpellLoc) {
+                resolveCastSpellEffect(eff);
+            }
+
+            if (eff.type == EventEffectType::Win) {
+                resolveWinEffect(eff);
+            }
+
+            // Races -> playerIds (for Fog)
+            if (eff.type == EventEffectType::Fog) {
+                for (auto race : eff.races) {
+                    CMidgardID id = getPlayerId(race);
+                    if (id != emptyId) {
+                        eff.playerIds.push_back(id);
+                    }
+                }
+                if (eff.playerIds.empty()) {
+                    throw std::runtime_error("Event '" + info.name
+                                             + "': Fog effect has no matching players "
+                                               "(check 'races')");
+                }
+            }
+
+            event->addEffect(eff);
+        }
+
+        insertObject(std::move(event));
+    }
+}
+
+int MapGenerator::getVariableId(const std::string& name) const
+{
+    const auto* vars = map->getScenarioVariables();
+    if (!vars)
+        return -1;
+    return vars->getVariableIndex(name);
+}
+
+void MapGenerator::resolveWinEffect(EventEffectInfo& eff) const
+{
+    if (eff.race == RaceType::Neutral) {
+        eff.playerId1 = emptyId;
+        eff.winScenario = false;
+    } else {
+        CMidgardID playerId = getPlayerId(eff.race);
+        if (playerId != emptyId) {
+            eff.playerId1 = playerId;
+            eff.winScenario = true;
+        } else {
+            eff.playerId1 = emptyId;
+            eff.winScenario = false;
+        }
+    }
+}
+
+void MapGenerator::resolveCastSpellEffect(EventEffectInfo& eff) const
+{
+    if (eff.race == RaceType::Neutral) {
+        eff.playerId1 = emptyId;
+    } else {
+        eff.playerId1 = getPlayerId(eff.race);
+        if (eff.playerId1 == emptyId) {
+            eff.playerId1 = neutralPlayerId;
+        }
+    }
+}
+
+const UnitInfo* MapGenerator::pickStackLeader(std::size_t& unusedValue,
+                                              std::size_t& valuesConsumed,
+                                              const std::vector<std::size_t>& unitValues,
+                                              std::set<CMidgardID> leaderIds)
+{
+    auto& rand{randomGenerator};
+
+    std::vector<const UnitInfo*> candidates;
+    for (const auto* info : getGameInfo()->getLeaders()) {
+        if (leaderIds.count(info->getUnitId())) {
+            candidates.push_back(info);
+        }
+    }
+    for (const auto* info : getGameInfo()->getNobles()) {
+        if (leaderIds.count(info->getUnitId())) {
+            candidates.push_back(info);
+        }
+    }
+
+    if (candidates.empty()) {
+        return nullptr;
+    }
+
+    const UnitInfo* leaderInfo = *getRandomElement(candidates, rand);
+
+    std::size_t unused = unusedValue;
+    for (std::size_t i = 0; i < unitValues.size(); ++i) {
+        unused += unitValues[i];
+        valuesConsumed = i + 1;
+        if (i == 0 && leaderInfo->isBig()) {
+            continue;
+        }
+        if (unused > leaderInfo->getValue()) {
+            break;
+        }
+    }
+    if (unused < leaderInfo->getValue()) {
+        unusedValue = 0;
+    } else {
+        unusedValue = unused - leaderInfo->getValue();
+    }
+    return leaderInfo;
+}
+
+const UnitInfo* MapGenerator::createStackLeader(std::size_t& unusedValue,
+                                                std::size_t& valuesConsumed,
+                                                const std::vector<std::size_t>& unitValues,
+                                                const std::set<SubRaceType>& allowedSubraces,
+                                                const std::set<CMidgardID>& allowedUnitIds,
+                                                const std::set<CMidgardID>& forbiddenIds)
+{
+    auto& rand{randomGenerator};
+
+    // How many failed attempts considered as a stop condition
+    constexpr std::size_t totalFails{15};
+    // How fast minValue coefficient decreases after each unsuccessfull attempt
+    constexpr float minValueCoeffDecrease{0.05f};
+    // Coefficient that determines minimum leader value for pick.
+    // Gradually decreased if we struggle to pick leader
+    float minValueCoeff{0.65f};
+    // How many times we failed to pick a leader
+    std::size_t failedAttempts{0};
+
+    while (failedAttempts < totalFails) {
+        std::size_t unused = unusedValue;
+
+        for (std::size_t i = 0; i < unitValues.size(); ++i) {
+            const std::size_t value = unitValues[i] + unused;
+
+            const float minValue = value * minValueCoeff;
+            // We can't choose a large squad if the experience is divided into 6 parts
+            const bool canPlaceBig = unitValues.size() < 6;
+
+            auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig, minValue,
+                           value](const UnitInfo* info) {
+                bool allowed;
+                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                    allowed = true;
+                } else {
+                    allowed = allowedSubraces.count(info->getSubrace())
+                              || allowedUnitIds.count(info->getUnitId());
+                }
+                if (!allowed)
+                    // Remove units of subraces that are not allowed
+                    return true;
+
+                if (!canPlaceBig && info->isBig())
+                    // Remove big units if we can not place them
+                    return true;
+                return static_cast<float>(info->getValue()) < minValue || info->getValue() > value;
+            };
+
+            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+                return contains(mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                                info->getUnitId());
+            };
+
+            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+                return contains(forbiddenIds, info->getUnitId());
+            };
+
+            const UnitInfo* leaderInfo{pickLeader(rand, {filter, noForbiddenOnTemplate,
+                                                         noForbiddenOnGroup, noForbiddenUnit})};
+            if (leaderInfo) {
+                // Accumulate unused value after picking a leader
+                unusedValue = value - leaderInfo->getValue();
+                valuesConsumed = i + 1;
+
+                return leaderInfo;
+            }
+
+            // Could not pick leader.
+            // Consume next unit value for leader pick and remember all unused
+            unused = value;
+        }
+
+        // Consumed all unit values and still could not pick leader.
+        // Decrease minValue range, count how many times we failed
+        minValueCoeff = std::max(0.f, minValueCoeff - minValueCoeffDecrease);
+        ++failedAttempts;
+    }
+
+    // Could not pick any leader.
+    // Either constraints are too tight, or something wrong with value (or unit values)
+    // Pick weakest one just to create the stack and do not lose its value
+    const auto& leaders{getGameInfo()->getLeaders()};
+    auto it = std::find_if(leaders.begin(), leaders.end(), [](const UnitInfo* info) {
+        return info->getValue() == getGameInfo()->getMinLeaderValue();
+    });
+    if (it != leaders.end()) {
+        std::cerr << "Could not pick leader, place weakest\n";
+        unusedValue = 0;
+        valuesConsumed = 0;
+        return *it;
+    }
+
+    return nullptr;
+}
+
+void MapGenerator::createGroup(std::size_t& unusedValue,
+                               std::set<int>& positions,
+                               GroupUnits& groupUnits,
+                               const std::vector<std::size_t>& unitValues,
+                               const std::set<SubRaceType>& allowedSubraces,
+                               const std::set<CMidgardID>& allowedUnitIds,
+                               const std::set<CMidgardID>& forbiddenIds,
+                               int& remainingSlots)
+{
+    auto& rand{randomGenerator};
+
+    size_t i = 0;
+    for (; i < unitValues.size() && !positions.empty() && remainingSlots > 0; ++i) {
+        // Budget for this slot = given value + accumulated leftover
+        std::size_t value = unitValues[i] + unusedValue;
+        float minValueCoeff = 0.95f - remainingSlots * 0.05f;
+        auto minValue = static_cast<std::size_t>(value * minValueCoeff);
+
+        auto noWrongValue = [minValue, value](const UnitInfo* info) {
+            return info->getValue() < minValue || info->getValue() > value;
+        };
+
+        // Choose a random position
+        int position = *getRandomElement(positions, rand);
+        const auto frontline = position % 2 == 0;
+        const auto secondPosition = frontline ? position + 1 : position - 1;
+        const auto canPlaceBig = (remainingSlots >= 2) && positions.count(position)
+                                 && positions.count(secondPosition)
+                                 && positions.size() > unitValues.size();
+
+        auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
+                       frontline](const UnitInfo* info) {
+            bool allowed;
+            if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                allowed = true;
+            } else {
+                allowed = allowedSubraces.count(info->getSubrace())
+                          || allowedUnitIds.count(info->getUnitId());
+            }
+            if (!allowed)
+                return true;
+            if (!canPlaceBig && info->isBig())
+                return true;
+            if (canPlaceBig)
+                return false;
+            if (frontline && info->getAttackReach() != ReachType::Adjacent)
+                return true;
+            if (!frontline && info->getAttackReach() == ReachType::Adjacent)
+                return true;
+            return false;
+        };
+
+        auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+            return contains(mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                            info->getUnitId());
+        };
+        auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+            return contains(forbiddenIds, info->getUnitId());
+        };
+
+        const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
+                                               noForbiddenOnGroup, noForbiddenUnit});
+
+        if (info) {
+            // Successfully picked a unit
+            unusedValue = value - info->getValue();
+
+            if (info->isBig()) {
+                remainingSlots -= 2;
+                positions.erase(position);
+                groupUnits[position] = info;
+                positions.erase(secondPosition);
+                groupUnits[secondPosition] = info;
+            } else {
+                remainingSlots -= 1;
+                if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
+                    position = secondPosition;
+                } else if (canPlaceBig && !frontline
+                           && info->getAttackReach() == ReachType::Adjacent) {
+                    position = secondPosition;
+                }
+                positions.erase(position);
+                groupUnits[position] = info;
+            }
+        } else {
+            // No unit found for this slot — accumulate its value for later slots
+            unusedValue += unitValues[i];
+        }
+    }
+
+    // If there are remaining values because we ran out of slots, add them to unusedValue
+    for (; i < unitValues.size(); ++i) {
+        unusedValue += unitValues[i];
+    }
+}
+
+void MapGenerator::tightenGroup(std::size_t& unusedValue,
+                                std::set<int>& positions,
+                                GroupUnits& groupUnits,
+                                const std::set<SubRaceType>& allowedSubraces,
+                                const std::set<CMidgardID>& allowedUnitIds,
+                                const std::set<CMidgardID>& forbiddenIds,
+                                int maxAdditionalUnits)
+{
+    if (maxAdditionalUnits <= 0 || positions.empty()
+        || unusedValue < getGameInfo()->getMinSoldierValue())
+        return;
+
+    auto& rand{randomGenerator};
+
+    // First pass: standard filters, coefficient from 0.9 down to 0.0
+    while (maxAdditionalUnits > 0 && !positions.empty()
+           && unusedValue >= getGameInfo()->getMinSoldierValue()) {
+        int position = *positions.begin();
+        const auto frontline = position % 2 == 0;
+        const auto secondPosition = frontline ? position + 1 : position - 1;
+        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
+                                 && positions.count(secondPosition);
+
+        bool found = false;
+
+        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
+            auto value = unusedValue;
+            auto minValue = static_cast<std::size_t>(value * coeff);
+
+            auto noWrongValue = [minValue, value](const UnitInfo* info) {
+                return info->getValue() < minValue || info->getValue() > value;
+            };
+
+            auto filter = [allowedSubraces, &allowedUnitIds, canPlaceBig,
+                           frontline](const UnitInfo* info) {
+                bool allowed;
+                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                    allowed = true;
+                } else {
+                    allowed = allowedSubraces.count(info->getSubrace())
+                              || allowedUnitIds.count(info->getUnitId());
+                }
+                if (!allowed)
+                    return true;
+                if (!canPlaceBig && info->isBig())
+                    return true;
+                if (canPlaceBig)
+                    return false;
+                if (frontline && info->getAttackReach() != ReachType::Adjacent)
+                    return true;
+                if (!frontline && info->getAttackReach() == ReachType::Adjacent)
+                    return true;
+                return false;
+            };
+
+            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+                return contains(mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                                info->getUnitId());
+            };
+            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+                return contains(forbiddenIds, info->getUnitId());
+            };
+
+            const UnitInfo* info = pickUnit(rand, {filter, noWrongValue, noForbiddenOnTemplate,
+                                                   noForbiddenOnGroup, noForbiddenUnit});
+            if (info) {
+                unusedValue = value - info->getValue();
+                if (info->isBig()) {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    positions.erase(secondPosition);
+                    groupUnits[secondPosition] = info;
+                    maxAdditionalUnits -= 2;
+                } else {
+                    if (canPlaceBig && frontline && info->getAttackReach() != ReachType::Adjacent) {
+                        position = secondPosition;
+                    } else if (canPlaceBig && !frontline
+                               && info->getAttackReach() == ReachType::Adjacent) {
+                        position = secondPosition;
+                    }
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    maxAdditionalUnits -= 1;
+                }
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            // Could not find a unit for this slot — skip it, keep value for next slots
+            positions.erase(position);
+            if (canPlaceBig && positions.count(secondPosition)) {
+                positions.erase(secondPosition);
+            }
+        }
+    }
+
+    // Second pass: if slots and value remain, try with relaxed filters
+    // (ignore frontline and reach, keep subrace and forbidden restrictions)
+    while (maxAdditionalUnits > 0 && !positions.empty()
+           && unusedValue >= getGameInfo()->getMinSoldierValue()) {
+        int position = *positions.begin();
+        const auto secondPosition = position % 2 == 0 ? position + 1 : position - 1;
+        const auto canPlaceBig = (maxAdditionalUnits >= 2) && positions.count(position)
+                                 && positions.count(secondPosition);
+
+        bool found = false;
+
+        for (float coeff = 0.9f; coeff >= 0.0f && !found; coeff -= 0.05f) {
+            auto value = unusedValue;
+            auto minValue = static_cast<std::size_t>(value * coeff);
+
+            auto noWrongValue = [minValue, value](const UnitInfo* info) {
+                return info->getValue() < minValue || info->getValue() > value;
+            };
+
+            // Relaxed filter: only subrace and big/small, ignore position type
+            auto looseFilter = [allowedSubraces, &allowedUnitIds,
+                                canPlaceBig](const UnitInfo* info) {
+                bool allowed;
+                if (allowedSubraces.empty() && allowedUnitIds.empty()) {
+                    allowed = true;
+                } else {
+                    allowed = allowedSubraces.count(info->getSubrace())
+                              || allowedUnitIds.count(info->getUnitId());
+                }
+                if (!allowed)
+                    return true;
+                if (!canPlaceBig && info->isBig())
+                    return true;
+                return false;
+            };
+
+            auto noForbiddenOnTemplate = [this](const UnitInfo* info) {
+                return contains(mapGenOptions.mapTemplate->settings.forbiddenUnits,
+                                info->getUnitId());
+            };
+            auto noForbiddenOnGroup = [this, &forbiddenIds](const UnitInfo* info) {
+                return contains(forbiddenIds, info->getUnitId());
+            };
+
+            const UnitInfo* info = pickUnit(rand, {looseFilter, noWrongValue, noForbiddenOnTemplate,
+                                                   noForbiddenOnGroup, noForbiddenUnit});
+            if (info) {
+                unusedValue = value - info->getValue();
+                if (info->isBig()) {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    positions.erase(secondPosition);
+                    groupUnits[secondPosition] = info;
+                    maxAdditionalUnits -= 2;
+                } else {
+                    positions.erase(position);
+                    groupUnits[position] = info;
+                    maxAdditionalUnits -= 1;
+                }
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            positions.erase(position);
+            if (canPlaceBig && positions.count(secondPosition)) {
+                positions.erase(secondPosition);
+            }
+        }
+    }
+}
+
+MapGenerator::StackComposition MapGenerator::generateStackComposition(const StackInfo& stackInfo,
+                                                                      bool neutralOwner)
+{
+    StackComposition comp;
+
+    const auto& stackValue{stackInfo.groupInfo.value};
+    if (!stackValue) {
+        return comp; // leader == nullptr
+    }
+
+    int strength = static_cast<int>(randomGenerator.pickValue(stackValue));
+
+    // Determine maximum number of units (leader + soldiers)
+    int soldiersStrength{strength - getGameInfo()->getMinLeaderValue()};
+    const int maxUnitsPossible = std::min(5,
+                                          soldiersStrength / getGameInfo()->getMinSoldierValue());
+    int soldiersTotal{randomGenerator.nextInteger(0, maxUnitsPossible)};
+    int unitsTotal = soldiersTotal + 1;
+
+    // Generate costs for all units (leader + soldiers) at once
+    auto unitValues = constrainedSum(unitsTotal, strength, randomGenerator);
+
+    std::size_t unusedValue{0};
+    std::size_t valuesConsumed{0};
+
+    // Allowed unit IDs from custom subraces
+    std::set<CMidgardID> allowedUnitIds;
+    for (const auto& uid : stackInfo.groupInfo.customSubraceUids) {
+        auto units = getCustomSubraceUnits(uid);
+        if (units) {
+            allowedUnitIds.insert(units->begin(), units->end());
+        }
+    }
+
+    // Pick leader
+    const UnitInfo* leaderInfo{};
+
+    if (!stackInfo.leaderIds.empty()) {
+        leaderInfo = pickStackLeader(unusedValue, valuesConsumed, unitValues, stackInfo.leaderIds);
+    }
+
+    if (!leaderInfo) {
+        leaderInfo = createStackLeader(unusedValue, valuesConsumed, unitValues,
+                                       stackInfo.groupInfo.subraceTypes, allowedUnitIds,
+                                       stackInfo.groupInfo.forbiddenIds);
+    }
+
+    if (!leaderInfo) {
+        std::string msg{"Could not pick stack leader. Stack value: "};
+        msg += std::to_string(strength);
+        msg += ". Units total: ";
+        msg += std::to_string(unitsTotal);
+        throw std::runtime_error(msg);
+    }
+
+    // Positions in group
+    std::set<int> positions{0, 1, 2, 3, 4, 5};
+    std::size_t leaderPosition{2};
+
+    // Place leader
+    if (leaderInfo->isBig()) {
+        positions.erase(leaderPosition);
+        positions.erase(leaderPosition + 1);
+    } else if (isSupport(*leaderInfo)) {
+        leaderPosition = 3;
+        positions.erase(leaderPosition);
+    } else if (leaderInfo->getAttackReach() != ReachType::Adjacent) {
+        leaderPosition = 3;
+        positions.erase(leaderPosition);
+    } else {
+        positions.erase(leaderPosition);
+    }
+
+    GroupUnits soldiers = {{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
+
+    // Maximum number of soldiers (considering leadership)
+    int maxSoldiers = 0;
+
+    if (neutralOwner) {
+        maxSoldiers = 5;
+    } else {
+        int baseLeadership = leaderInfo->isBig() ? 2 : 1;
+        int modifiersLeadership = 0;
+        if (!stackInfo.leaderModifiers.empty()) {
+            for (auto modifierId : stackInfo.leaderModifiers) {
+                if (modifierId == CMidgardID("G000UM9031")) {
+                    modifiersLeadership += 1;
+                }
+            }
+        }
+        maxSoldiers = std::min(6, std::max(0, leaderInfo->getLeadership() - baseLeadership
+                                                  + modifiersLeadership));
+    }
+
+    // Remaining values after leader
+    std::vector<std::size_t> remainingValues;
+    if (valuesConsumed < unitValues.size()) {
+        remainingValues.assign(unitValues.begin() + valuesConsumed, unitValues.end());
+    }
+
+    std::sort(remainingValues.begin(), remainingValues.end(), std::greater<std::size_t>());
+
+    int availableSlots = static_cast<int>(positions.size());
+    int soldiersToCreate = std::min(
+        {static_cast<int>(remainingValues.size()), maxSoldiers, availableSlots});
+
+    if (soldiersToCreate > 0 && remainingValues.size() > static_cast<size_t>(soldiersToCreate)) {
+        for (size_t i = soldiersToCreate; i < remainingValues.size(); ++i) {
+            remainingValues[soldiersToCreate - 1] += remainingValues[i];
+        }
+        remainingValues.resize(soldiersToCreate);
+    } else if (soldiersToCreate == 0 && !remainingValues.empty()) {
+        for (auto v : remainingValues) {
+            unusedValue += v;
+        }
+        remainingValues.clear();
+    }
+
+    if (soldiersToCreate > 0) {
+        createGroup(unusedValue, positions, soldiers, remainingValues,
+                    stackInfo.groupInfo.subraceTypes, allowedUnitIds,
+                    stackInfo.groupInfo.forbiddenIds, soldiersToCreate);
+    }
+
+    // Count how many soldiers are actually placed
+    std::set<const UnitInfo*> uniqueSoldiers;
+    for (int i = 0; i < 6; ++i) {
+        if (soldiers[i]) {
+            uniqueSoldiers.insert(soldiers[i]);
+        }
+    }
+    int soldiersCount = static_cast<int>(uniqueSoldiers.size());
+    int maxAdditionalUnits = std::max(0, maxSoldiers - soldiersCount);
+
+    if (maxAdditionalUnits > 0) {
+        tightenGroup(unusedValue, positions, soldiers, stackInfo.groupInfo.subraceTypes,
+                     allowedUnitIds, stackInfo.groupInfo.forbiddenIds, maxAdditionalUnits);
+    }
+
+    comp.leader = leaderInfo;
+    comp.leaderPosition = leaderPosition;
+    comp.units = soldiers;
+    return comp;
+}
+
+void MapGenerator::createStackTemplates()
+{
+    const auto& templates = mapGenOptions.mapTemplate->contents.stackTemplates.stackTemplates;
+
+    std::size_t index = 0;
+
+    for (const auto& info : templates) {
+        ++index;
+
+        const std::string autoUid = "STACK_TEMPLATE_" + std::to_string(index);
+
+        const bool neutralOwner = (info.stack.owner == RaceType::Neutral);
+        StackComposition comp = generateStackComposition(info.stack, neutralOwner);
+        if (!comp.leader)
+            continue;
+
+        auto templateId = createId(CMidgardID::Type::StackTemplate);
+        auto tmpl = std::make_unique<MidStackTemplate>(templateId);
+
+        CMidgardID ownerId = getPlayerId(info.stack.owner);
+        if (ownerId == emptyId)
+            ownerId = neutralPlayerId;
+        tmpl->setOwnerId(ownerId);
+
+        CMidgardID subraceId = getSubraceId(info.stack);
+        if (subraceId == emptyId)
+            subraceId = neutralSubraceId;
+        tmpl->setSubraceId(subraceId);
+
+        tmpl->setLeaderId(comp.leader->getUnitId());
+        tmpl->setLeaderLevel(static_cast<std::uint8_t>(comp.leader->getLevel()));
+
+        std::string leaderName = info.stack.name;
+        if (leaderName.empty()) {
+            leaderName = getUnitName(*comp.leader, randomGenerator, neutralOwner);
+        }
+        tmpl->setName(leaderName);
+
+        CMidgardID orderTargetId = emptyId;
+        if (!info.stack.order.targetUid.empty()) {
+            auto it = uids.find(info.stack.order.targetUid);
+            if (it != uids.end())
+                orderTargetId = it->second;
+        }
+        tmpl->setOrderTargetId(orderTargetId);
+        tmpl->setOrder(info.stack.order.type);
+        tmpl->setAiPriority(info.stack.aiPriority);
+
+        // ---- UNIT_N / POS_N ----
+        std::vector<std::pair<CMidgardID, std::uint8_t>> uniqueUnits;
+        std::array<std::int32_t, 6> slotToUnitIndex;
+        slotToUnitIndex.fill(-1);
+
+        uniqueUnits.push_back(
+            {comp.leader->getUnitId(), static_cast<std::uint8_t>(comp.leader->getLevel())});
+        slotToUnitIndex[comp.leaderPosition] = 0;
+        if (comp.leader->isBig() && comp.leaderPosition + 1 < 6) {
+            slotToUnitIndex[comp.leaderPosition + 1] = 0;
+        }
+
+        for (int slot = 0; slot < 6; ++slot) {
+            if (slotToUnitIndex[slot] >= 0)
+                continue;
+
+            const UnitInfo* ui = comp.units[slot];
+            if (!ui)
+                continue;
+
+            if (slot > 0 && comp.units[slot - 1] == ui && slotToUnitIndex[slot - 1] >= 0) {
+                slotToUnitIndex[slot] = slotToUnitIndex[slot - 1];
+                continue;
+            }
+
+            std::int32_t unitIdx = static_cast<std::int32_t>(uniqueUnits.size());
+            uniqueUnits.push_back({ui->getUnitId(), static_cast<std::uint8_t>(ui->getLevel())});
+            slotToUnitIndex[slot] = unitIdx;
+        }
+
+        for (const auto& [unitId, level] : uniqueUnits) {
+            tmpl->addUnit({unitId, level});
+        }
+        for (int slot = 0; slot < 6; ++slot) {
+            tmpl->setSlot(static_cast<std::size_t>(slot), slotToUnitIndex[slot]);
+        }
+
+        for (const auto& modifierId : info.stack.leaderModifiers) {
+            tmpl->addModifier({static_cast<std::uint32_t>(comp.leaderPosition), modifierId});
+        }
+
+        uids[autoUid] = templateId;
+        if (!info.uid.empty() && info.uid != autoUid) {
+            uids[info.uid] = templateId;
+        }
+
+        insertObject(std::move(tmpl));
+    }
+}
+
+void MapGenerator::createLocation(const std::string& uid,
+                                  const Position& position,
+                                  LocationSize size)
+{
+    if (uid.empty()) {
+        return;
+    }
+    if (isLocationNameUsed(uid)) {
+        return;
+    }
+    if (!position.isValid() || !map->isInTheMap(position)) {
+        return;
+    }
+
+    auto locId = createId(CMidgardID::Type::Location);
+    auto loc = std::make_unique<Location>(locId);
+    loc->setUid(uid);
+    loc->setPosition(position);
+    loc->setSize(size);
+
+    auto savedId = loc->getId();
+    insertObject(std::move(loc));
+    registerLocationName(uid);
+    uids[uid] = savedId;
 }
 
 } // namespace rsg

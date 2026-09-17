@@ -186,6 +186,129 @@ void bindLuaApi(sol::state& lua)
         "x5", LocationSize::x5,
         "x7", LocationSize::x7
     );
+
+    lua.new_enum("FogSize",
+        "x1", FogSize::x1,
+        "x3", FogSize::x3,
+        "x5", FogSize::x5,
+        "x7", FogSize::x7,
+        "x9", FogSize::x9,
+        "x11", FogSize::x11,
+        "x13", FogSize::x13,
+        "x15", FogSize::x15,
+        "x17", FogSize::x17,
+        "x19", FogSize::x19,
+        "x21", FogSize::x21,
+        "x23", FogSize::x23,
+        "x25", FogSize::x25,
+        "x27", FogSize::x27,
+        "x29", FogSize::x29,
+        "x31", FogSize::x31,
+        "x33", FogSize::x33,
+        "x35", FogSize::x35,
+        "x37", FogSize::x37,
+        "x39", FogSize::x39,
+        "x41", FogSize::x41,
+        "x43", FogSize::x43,
+        "x45", FogSize::x45,
+        "x47", FogSize::x47,
+        "x49", FogSize::x49
+    );
+
+    lua.new_enum("Condition",
+        "Frequency", EventConditionType::Frequency,
+        "EnterLocation", EventConditionType::EnterLocation,
+        "EnterCity", EventConditionType::EnterCity,
+        "OwnCity", EventConditionType::OwnCity,
+        "KillStack", EventConditionType::KillStack,
+        "OwnItem", EventConditionType::OwnItem,
+        "StackOwnItem", EventConditionType::StackOwnItem,
+        "Diplomacy", EventConditionType::Diplomacy,
+        "Alliance", EventConditionType::Alliance,
+        "LootRuin", EventConditionType::LootRuin,
+        "TransformLand", EventConditionType::TransformLand,
+        "VisitSite", EventConditionType::VisitSite,
+        "StackToLocation", EventConditionType::StackToLocation,
+        "LeaderToCity", EventConditionType::LeaderToCity,
+        "ItemToLocation", EventConditionType::ItemToLocation,
+        "StackExists", EventConditionType::StackExists,
+        "VarInRange", EventConditionType::VarInRange,
+        "OwnResource", EventConditionType::OwnResource,
+        "GameMode", EventConditionType::GameMode,
+        "PlayerType", EventConditionType::PlayerType,
+        "VariableCmp", EventConditionType::VariableCmp,
+        "Script", EventConditionType::Script
+    );
+
+    lua.new_enum("Effect",
+        "Win", EventEffectType::Win,
+        "CreateStack", EventEffectType::CreateStack,
+        "CastSpell", EventEffectType::CastSpell,
+        "CastSpellLoc", EventEffectType::CastSpellLoc,
+        "ChangeOwner", EventEffectType::ChangeOwner,
+        "MoveBeside", EventEffectType::MoveBeside,
+        "Battle", EventEffectType::Battle,
+        "EnableEvent", EventEffectType::EnableEvent,
+        "GiveSpell", EventEffectType::GiveSpell,
+        "GiveItem", EventEffectType::GiveItem,
+        "MoveStack", EventEffectType::MoveStack,
+        "Ally", EventEffectType::Ally,
+        "Diplomacy", EventEffectType::Diplomacy,
+        "Fog", EventEffectType::Fog,
+        "RemoveMountain", EventEffectType::RemoveMountain,
+        "RemoveLmark", EventEffectType::RemoveLmark,
+        "ChangeObjective", EventEffectType::ChangeObjective,
+        "Popup", EventEffectType::Popup,
+        "ChangeOrder", EventEffectType::ChangeOrder,
+        "DestroyItem", EventEffectType::DestroyItem,
+        "RemoveStack", EventEffectType::RemoveStack,
+        "ChangeLandmark", EventEffectType::ChangeLandmark,
+        "ChangeTerrain", EventEffectType::ChangeTerrain,
+        "ModifyVariable", EventEffectType::ModifyVariable
+    );
+
+    lua.new_enum("GameMode",
+        "Single", GameMode::Single,
+        "HotSeat", GameMode::HotSeat,
+        "Network", GameMode::Network
+    );
+
+    lua.new_enum("Compare",
+        "Equal", CompareMode::Equal,
+        "NotEqual", CompareMode::NotEqual,
+        "Greater", CompareMode::Greater,
+        "GreaterOrEqual", CompareMode::GreaterOrEqual,
+        "Less", CompareMode::Less,
+        "LessOrEqual", CompareMode::LessOrEqual
+    );
+
+    lua.new_enum("VarMode",
+        "Single", VarInRangeMode::Single,
+        "And", VarInRangeMode::And,
+        "Or", VarInRangeMode::Or
+    );
+
+    lua.new_enum("Popup",
+        "Trigger",  PopupTarget::Trigger,
+        "Affected", PopupTarget::Affected,
+        "All",      PopupTarget::All
+    );
+
+    lua.new_enum("ModifyVariable",
+        "Add", ModifyVariable::Add,
+        "Subtract", ModifyVariable::Subtract,
+        "Multiply", ModifyVariable::Multiply,
+        "Divide", ModifyVariable::Divide,
+        "Set", ModifyVariable::Set
+    );
+
+    lua.new_enum("LandmarkType",
+        "Misc", LandmarkType::Misc,
+        "Building", LandmarkType::Building,
+        "Structure", LandmarkType::Structure,
+        "Terrain", LandmarkType::Terrain
+    );
+
     // clang-format on
 }
 
@@ -353,6 +476,66 @@ static void readOrder(OrderInfo& info, const sol::table& table)
     info.targetUid = readString(table, "target", "");
 }
 
+static void readLandmark(LmarkInfo& info, const sol::table& table)
+{
+    auto typeIds = table.get<sol::optional<std::set<std::string>>>("typeIds");
+    if (typeIds.has_value()) {
+        for (const auto& s : typeIds.value()) {
+            const CMidgardID id(s.c_str());
+            if (id != invalidId && id != emptyId) {
+                info.typeIds.insert(id);
+            }
+        }
+    }
+
+    auto types = table.get<sol::optional<std::set<LandmarkType>>>("landmarkTypes");
+    if (types.has_value()) {
+        info.landmarkTypes = types.value();
+    }
+
+    auto forbidden = table.get<sol::optional<StringSet>>("forbiddenIds");
+    if (forbidden.has_value()) {
+        readStringSet(info.forbiddenIds, forbidden.value());
+    }
+
+    auto sizeTable = table.get<OptionalTable>("size");
+    if (sizeTable.has_value()) {
+        const auto& st = sizeTable.value();
+
+        auto minTable = st.get<OptionalTable>("min");
+        if (minTable.has_value()) {
+            info.minSize.x = readValue(minTable.value(), "x", 1, 1, 5);
+            info.minSize.y = readValue(minTable.value(), "y", 1, 1, 5);
+        }
+
+        auto maxTable = st.get<OptionalTable>("max");
+        if (maxTable.has_value()) {
+            info.maxSize.x = readValue(maxTable.value(), "x", 5, 1, 5);
+            info.maxSize.y = readValue(maxTable.value(), "y", 5, 1, 5);
+        }
+    }
+
+    info.description = readString(table, "description", "");
+
+    auto locTable = table.get<OptionalTable>("location");
+    if (locTable.has_value()) {
+        readLocation(info.location, locTable.value());
+    }
+    info.uid = readString(table, "uid", "");
+}
+
+static void readLandmarks(std::vector<LmarkInfo>& out,
+                          const std::vector<sol::table>& tables)
+{
+    out.reserve(tables.size());
+
+    for (const auto& table : tables) {
+        LmarkInfo info{};
+        readLandmark(info, table);
+        out.push_back(info);
+    }
+}
+
 static void readGroup(GroupInfo& group, const sol::table& table)
 {
     auto subraceTypes = table.get<sol::optional<sol::table>>("subraceTypes");
@@ -432,6 +615,25 @@ static void readStack(StackInfo& info, sol::table table)
     if (locTable.has_value()) {
         readLocation(info.location, locTable.value());
     }
+    info.uid = readString(table, "uid", "");
+}
+
+static void readStackTemplateInfo(StackTemplateInfo& info, const sol::table& table)
+{
+    readStack(info.stack, table);
+    info.uid = readString(table, "uid", "");
+}
+
+static void readStackTemplates(std::vector<StackTemplateInfo>& out,
+                               const std::vector<sol::table>& tables)
+{
+    out.reserve(tables.size());
+
+    for (const auto& table : tables) {
+        StackTemplateInfo info{};
+        readStackTemplateInfo(info, table);
+        out.push_back(info);
+    }
 }
 
 static void readCity(CityInfo& city, const sol::table& table)
@@ -468,6 +670,7 @@ static void readCity(CityInfo& city, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(city.location, locTable.value());
     }
+    city.uid = readString(table, "uid", "");
 }
 
 static void readCities(std::vector<CityInfo>& cities, const std::vector<sol::table>& tables)
@@ -555,6 +758,7 @@ static void readCapital(CapitalInfo& capital, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(capital.location, locTable.value());
     }
+    capital.uid = readString(table, "uid", "");
 }
 
 static void readRuin(RuinInfo& ruin, const sol::table& table)
@@ -581,6 +785,7 @@ static void readRuin(RuinInfo& ruin, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(ruin.location, locTable.value());
     }
+    ruin.uid = readString(table, "uid", "");
 }
 
 static void readRuins(std::vector<RuinInfo>& ruins, const std::vector<sol::table>& tables)
@@ -615,6 +820,7 @@ static void readMerchant(MerchantInfo& merchant, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(merchant.location, locTable.value());
     }
+    merchant.uid = readString(table, "uid", "");
 }
 
 static void readMerchants(std::vector<MerchantInfo>& merchants,
@@ -679,6 +885,7 @@ static void readMage(MageInfo& mage, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(mage.location, locTable.value());
     }
+    mage.uid = readString(table, "uid", "");
 }
 
 static void readMages(std::vector<MageInfo>& mages, const std::vector<sol::table>& tables)
@@ -759,6 +966,7 @@ static void readMercenary(MercenaryInfo& mercenary, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(mercenary.location, locTable.value());
     }
+    mercenary.uid = readString(table, "uid", "");
 }
 
 static void readMercenaries(std::vector<MercenaryInfo>& mercenaries,
@@ -818,6 +1026,7 @@ static void readResourceMarket(ResourceMarketInfo& market, const sol::table& tab
     if (locTable.has_value()) {
         readLocation(market.location, locTable.value());
     }
+    market.uid = readString(table, "uid", "");
 }
 
 static void readResourceMarkets(std::vector<ResourceMarketInfo>& markets,
@@ -864,6 +1073,7 @@ static void readBags(BagInfo& bagInfo, const sol::table& table)
     if (locTable.has_value()) {
         readLocation(bagInfo.location, locTable.value());
     }
+    bagInfo.uid = readString(table, "uid", "");
 }
 
 static void readTrainers(std::vector<TrainerInfo>& trainers, const std::vector<sol::table>& tables)
@@ -885,7 +1095,7 @@ static void readTrainers(std::vector<TrainerInfo>& trainers, const std::vector<s
         if (locTable.has_value()) {
             readLocation(info.location, locTable.value());
         }
-
+        info.uid = readString(table, "uid", "");
         trainers.push_back(info);
     }
 }
@@ -1007,6 +1217,11 @@ static std::shared_ptr<ZoneOptions> createZoneOptions(const sol::table& zone)
     auto resourceMarkets = zone.get<OptionalTableArray>("resourceMarkets");
     if (resourceMarkets.has_value()) {
         readResourceMarkets(options->markets, resourceMarkets.value());
+    }
+
+    auto landmarks = zone.get<OptionalTableArray>("landmarks");
+    if (landmarks.has_value()) {
+        readLandmarks(options->landmarks, landmarks.value());
     }
 
     return options;
@@ -1148,6 +1363,511 @@ static void readTemplateCustomParameters(std::vector<MapTemplateSettings::Templa
     }
 }
 
+static void validateCondition(const EventConditionInfo& cond, const sol::table& table)
+{
+    switch (cond.type) {
+    case EventConditionType::EnterLocation:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (location) is required");
+        }
+        break;
+
+    case EventConditionType::StackToLocation:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        if (readString(table, "targetUid", "").empty()) {
+            throw TemplateException("'targetUid' (location) is required");
+        }
+        break;
+
+    case EventConditionType::EnterCity:
+    case EventConditionType::OwnCity:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (city) is required");
+        }
+        break;
+
+    case EventConditionType::KillStack:
+    case EventConditionType::StackExists:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        break;
+
+    case EventConditionType::StackOwnItem:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        if (readString(table, "itemId", "").empty()) {
+            throw TemplateException("'itemId' is required");
+        }
+        break;
+
+    case EventConditionType::OwnItem:
+        if (readString(table, "itemId", "").empty()) {
+            throw TemplateException("'itemId' is required");
+        }
+        break;
+
+    case EventConditionType::LeaderToCity:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        if (readString(table, "targetUid", "").empty()) {
+            throw TemplateException("'targetUid' (city) is required");
+        }
+        break;
+
+    case EventConditionType::ItemToLocation:
+        if (readString(table, "itemId", "").empty()) {
+            throw TemplateException("'itemId' is required");
+        }
+        if (readString(table, "targetUid", "").empty()) {
+            throw TemplateException("'targetUid' (location) is required");
+        }
+        break;
+
+    case EventConditionType::VisitSite:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (site) is required");
+        }
+        break;
+
+    case EventConditionType::LootRuin:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (ruin) is required");
+        }
+        break;
+
+    case EventConditionType::Diplomacy:
+    case EventConditionType::Alliance:
+        if (cond.raceA == RaceType::Neutral && cond.raceB == RaceType::Neutral) {
+            throw TemplateException("at least one of 'raceA'/'raceB' must be a real race");
+        }
+        break;
+
+    case EventConditionType::Frequency:
+        if (cond.frequency < 1) {
+            throw TemplateException("'frequency' must be >= 1");
+        }
+        break;
+
+    case EventConditionType::VarInRange:
+    case EventConditionType::VariableCmp:
+        if (cond.varName1.empty()) {
+            throw TemplateException("'varName1' is required");
+        }
+        if (cond.varMode == VarInRangeMode::And || cond.varMode == VarInRangeMode::Or) {
+            if (cond.varName2.empty()) {
+                throw TemplateException("'varName2' is required for varMode And/Or");
+            }
+        }
+        break;
+
+    case EventConditionType::Script:
+        if (cond.scriptCode.empty()) {
+            throw TemplateException("'scriptCode' is required");
+        }
+        break;
+
+    default:
+        break;
+    }
+}
+
+static void readCondition(EventConditionInfo& cond, const sol::table& table)
+{
+    sol::object typeObj = table["type"];
+    if (!typeObj.is<EventConditionType>()) {
+        throw TemplateException("A event condition must have a valid 'type' field");
+    }
+    cond.type = typeObj.as<EventConditionType>();
+    cond.uid = readString(table, "uid", "");
+    cond.targetUid = readString(table, "targetUid", "");
+
+    switch (cond.type) {
+    case EventConditionType::EnterLocation:
+        cond.locationUid = cond.uid;
+        break;
+    case EventConditionType::EnterCity:
+    case EventConditionType::OwnCity:
+        cond.cityUid = cond.uid;
+        break;
+    case EventConditionType::KillStack:
+    case EventConditionType::StackExists:
+    case EventConditionType::StackOwnItem:
+        cond.stackUid = cond.uid;
+        break;
+    case EventConditionType::StackToLocation:
+        cond.stackUid = cond.uid;
+        cond.locationUid = cond.targetUid;
+        break;
+    case EventConditionType::LeaderToCity:
+        cond.stackUid = cond.uid;
+        cond.cityUid = cond.targetUid;
+        break;
+    case EventConditionType::LootRuin:
+    case EventConditionType::VisitSite:
+        cond.siteUid = cond.uid;
+        break;
+    case EventConditionType::ItemToLocation:
+        cond.locationUid = cond.targetUid;
+        break;
+    default:
+        break;
+    }
+
+    cond.frequency = readValue(table, "frequency", 1, 1, 500);
+    readId(cond.itemId, table, "itemId");
+    readId(cond.spellId, table, "spellId");
+
+    cond.varName1 = readString(table, "varName1", "");
+    cond.varName2 = readString(table, "varName2", "");
+    cond.varMin1 = readValue(table, "varMin1", 0u);
+    cond.varMin2 = readValue(table, "varMin2", 0u);
+    cond.varMax1 = readValue(table, "varMax1", 0u);
+    cond.varMax2 = readValue(table, "varMax2", 0u);
+    cond.varMode = table.get_or("varMode", VarInRangeMode::Single);
+    cond.cmpMode = table.get_or("cmpMode", CompareMode::Equal);
+    cond.raceA = table.get_or("raceA", RaceType::Neutral);
+    cond.raceB = table.get_or("raceB", RaceType::Neutral);
+    cond.relation = readValue(table, "relation", 0, 0, 100);
+    cond.ownerRace = table.get_or("ownerRace", RaceType::Neutral);
+    cond.exist = table.get_or("exist", true);
+    cond.gameMode = table.get_or("gameMode", GameMode::Single);
+    cond.playerTypeAI = table.get_or("ai", false);
+    cond.landPercent = readValue(table, "landPercent", 0, 0, 100);
+    sol::object bankObj = table.get<sol::object>("bank");
+    if (bankObj.is<sol::table>()) {
+        sol::table bankTable = bankObj.as<sol::table>();
+        int16_t gold = bankTable.get_or("gold", 0);
+        int16_t lifeMana = bankTable.get_or("lifeMana", 0);
+        int16_t deathMana = bankTable.get_or("deathMana", 0);
+        int16_t infernalMana = bankTable.get_or("infernalMana", 0);
+        int16_t runicMana = bankTable.get_or("runicMana", 0);
+        int16_t groveMana = bankTable.get_or("groveMana", 0);
+        cond.bank = Currency(gold, lifeMana, deathMana, infernalMana, runicMana, groveMana);
+    }
+    cond.greater = table.get_or("greater", false);
+    cond.scriptCode = readString(table, "scriptCode", "");
+    cond.scriptDesc = readString(table, "scriptDesc", "");
+
+    validateCondition(cond, table);
+}
+
+static void validateEffect(const EventEffectInfo& eff, const sol::table& table)
+{
+    switch (eff.type) {
+    case EventEffectType::CreateStack:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack template) is required");
+        }
+        if (readString(table, "targetUid", "").empty()) {
+            throw TemplateException("'targetUid' (location) is required");
+        }
+        break;
+
+    case EventEffectType::ChangeOwner:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        if (!table.get<sol::optional<sol::object>>("subrace").has_value()) {
+            throw TemplateException(
+                "'subrace' is required (Subrace.X, \"custom_uid\", or Subrace.Custom for activator)");
+        }
+        break;
+
+    case EventEffectType::ChangeOrder:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        if (!table.get<sol::optional<sol::object>>("order").has_value()) {
+            throw TemplateException("'order' is required");
+        }
+        break;
+
+    case EventEffectType::Battle:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        break;
+
+    case EventEffectType::RemoveStack:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack or template) is required");
+        }
+        break;
+
+    case EventEffectType::MoveBeside:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (stack) is required");
+        }
+        break;
+
+    case EventEffectType::MoveStack:
+        if (readString(table, "targetUid", "").empty()) {
+            throw TemplateException("'targetUid' (location) is required");
+        }
+        break;
+
+    case EventEffectType::Fog:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (location) is required");
+        }
+        if (!table.get<sol::optional<sol::object>>("races").has_value()) {
+            throw TemplateException("'races' is required");
+        }
+        break;
+
+    case EventEffectType::RemoveLmark:
+    case EventEffectType::ChangeLandmark:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (landmark) is required");
+        }
+        break;
+
+    case EventEffectType::ChangeTerrain:
+    case EventEffectType::RemoveMountain:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (location) is required");
+        }
+        break;
+
+    case EventEffectType::EnableEvent:
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (event name) is required");
+        }
+        break;
+
+    case EventEffectType::DestroyItem:
+        if (readString(table, "itemId", "").empty()) {
+            throw TemplateException("'itemId' is required");
+        }
+        break;
+
+    case EventEffectType::GiveItem:
+        if (readString(table, "itemId", "").empty()) {
+            throw TemplateException("'itemId' is required");
+        }
+        break;
+
+    case EventEffectType::GiveSpell:
+    case EventEffectType::CastSpell:
+        if (readString(table, "spellId", "").empty()) {
+            throw TemplateException("'spellId' is required");
+        }
+        break;
+    case EventEffectType::CastSpellLoc:
+        if (readString(table, "spellId", "").empty()) {
+            throw TemplateException("'spellId' is required");
+        }
+        if (readString(table, "uid", "").empty()) {
+            throw TemplateException("'uid' (location) is required");
+        }
+        break;
+
+    case EventEffectType::ModifyVariable:
+        if (readString(table, "varName", "").empty()) {
+            throw TemplateException("'varName' is required");
+        }
+        break;
+
+    case EventEffectType::Win:
+        break;
+
+    default:
+        break;
+    }
+}
+
+static void readEffect(EventEffectInfo& eff, const sol::table& table)
+{
+    sol::object typeObj = table["type"];
+    if (!typeObj.is<EventEffectType>()) {
+        throw TemplateException("A event effect must have a valid 'type' field");
+    }
+    eff.type = typeObj.as<EventEffectType>();
+
+    eff.uid = readString(table, "uid", "");
+    eff.targetUid = readString(table, "targetUid", "");
+    switch (eff.type) {
+    case EventEffectType::CreateStack:
+        eff.stackTemplateUid = eff.uid;
+        eff.locationUid = eff.targetUid;
+        break;
+    case EventEffectType::ChangeOwner:
+    case EventEffectType::ChangeOrder:
+    case EventEffectType::RemoveStack:
+    case EventEffectType::MoveBeside:
+    case EventEffectType::Battle:
+        eff.stackUid = eff.uid;
+        break;
+    case EventEffectType::MoveStack:
+        eff.stackUid = eff.uid;
+        eff.locationUid = eff.targetUid;
+        break;
+    case EventEffectType::Fog:
+    case EventEffectType::RemoveMountain:
+    case EventEffectType::ChangeTerrain:
+    case EventEffectType::CastSpellLoc:
+        eff.locationUid = eff.uid;
+        break;
+    case EventEffectType::RemoveLmark:
+    case EventEffectType::ChangeLandmark:
+        eff.landmarkUid = eff.uid;
+        break;
+    case EventEffectType::EnableEvent:
+        eff.idEvent = eff.uid;
+        break;
+    default:
+        break;
+    }
+    readId(eff.itemId, table, "itemId");
+    readId(eff.spellId, table, "spellId");
+    sol::object subraceObj = table.get<sol::object>("subrace");
+    if (subraceObj.valid()) {
+        if (subraceObj.get_type() == sol::type::number) {
+            eff.subrace = subraceObj.as<SubRaceType>();
+            eff.subraceUid.clear();
+        } else if (subraceObj.get_type() == sol::type::string) {
+            eff.subraceUid = subraceObj.as<std::string>();
+            eff.subrace = SubRaceType::Custom;
+        }
+    }
+    eff.animation = table.get_or("animation", true);
+    auto typeIds = table.get<sol::optional<std::set<std::string>>>("typeIds");
+    if (typeIds.has_value()) {
+        for (const auto& s : typeIds.value()) {
+            const CMidgardID id(s.c_str());
+            if (id != invalidId && id != emptyId) {
+                eff.landmarkTypeIds.insert(id);
+            }
+        }
+    }
+    auto landmarkTypes = table.get<sol::optional<std::set<LandmarkType>>>("landmarkTypes");
+    if (landmarkTypes.has_value()) {
+        eff.landmarkTypes = landmarkTypes.value();
+    }
+    auto forbiddenIds = table.get<sol::optional<StringSet>>("forbiddenIds");
+    if (forbiddenIds.has_value()) {
+        readStringSet(eff.landmarkForbiddenIds, forbiddenIds.value());
+    }
+    eff.race = table.get_or("race", RaceType::Neutral);
+    eff.raceA = table.get_or("raceA", RaceType::Neutral);
+    eff.raceB = table.get_or("raceB", RaceType::Neutral);
+    eff.relation = readValue(table, "relation", 0u, 0u, 100u);
+    eff.alwaysAtWar = table.get_or("alwaysAtWar", false);
+    eff.permanentAlliance = table.get_or("permanentAlliance", false);
+    eff.objective = readString(table, "objective", "");
+    eff.popupText = readString(table, "popupText", "");
+    eff.music = readString(table, "music", "");
+    eff.sound = readString(table, "sound", "");
+    eff.image = readString(table, "image", "");
+    eff.image2 = readString(table, "image2", "");
+    eff.leftSide = table.get_or("leftSide", false);
+    eff.portrait = table.get_or("portrait", false);
+    eff.popupTarget = table.get_or("popupTarget", PopupTarget::Trigger);
+    eff.toCapital = table.get_or("toCapital", false);
+    eff.order = table.get_or("order", OrderType::Stand);
+    eff.terrain = table.get_or("terrain", TerrainType::Neutral);
+    eff.radius = readValue(table, "radius", 1u, 1u, 144u);
+    if (!eff.image.empty()) {
+        std::transform(eff.image.begin(), eff.image.end(), eff.image.begin(), ::toupper);
+    }
+    if (!eff.image2.empty()) {
+        std::transform(eff.image2.begin(), eff.image2.end(), eff.image2.begin(), ::toupper);
+    }
+    eff.fogSize = readValue(table, "fogSize", FogSize::x1, FogSize::x1, FogSize::x49);
+    eff.enable = table.get_or("enable", true);
+    eff.varName = readString(table, "varName", "");
+    eff.operation = table.get_or("operation", ModifyVariable::Set);
+    eff.value = readValue(table, "value", 0);
+    eff.moveTrigger = table.get_or("moveTrigger", true);
+    eff.triggerOnly = table.get_or("triggerOnly", false);
+    eff.firstOnly = table.get_or("firstOnly", false);
+
+    auto racesList = table.get<sol::optional<std::vector<RaceType>>>("races");
+    if (racesList.has_value()) {
+        eff.races.insert(racesList.value().begin(), racesList.value().end());
+    }
+
+    validateEffect(eff, table);
+}
+
+static void readEvents(const std::vector<sol::table>& tables, std::vector<EventInfo>& events)
+{
+    std::size_t eventIndex = 0;
+    for (const auto& eventTable : tables) {
+        ++eventIndex;
+
+        EventInfo info;
+
+        info.name = readString(eventTable, "name", "");
+        if (info.name.empty()) {
+            throw TemplateException("Event #" + std::to_string(eventIndex)
+                                    + ": 'name' is required");
+        }
+
+        info.enabled = eventTable.get_or("enabled", true);
+        info.occurOnce = eventTable.get_or("occurOnce", true);
+        info.chance = readValue(eventTable, "chance", 100, 0, 100);
+
+        auto racesList = eventTable.get<sol::optional<std::vector<RaceType>>>("races");
+        if (racesList.has_value()) {
+            info.races.insert(racesList.value().begin(), racesList.value().end());
+        }
+
+        auto targetRacesList = eventTable.get<sol::optional<std::vector<RaceType>>>("targetRaces");
+        if (targetRacesList.has_value()) {
+            info.targetRaces.insert(targetRacesList.value().begin(), targetRacesList.value().end());
+        }
+
+        auto condTable = eventTable.get<OptionalTableArray>("conditions");
+        if (condTable.has_value()) {
+            std::size_t condIndex = 0;
+            for (const auto& condEntry : condTable.value()) {
+                ++condIndex;
+                EventConditionInfo cond;
+                try {
+                    readCondition(cond, condEntry);
+                } catch (const TemplateException& e) {
+                    throw TemplateException("Event '" + info.name + "', condition #"
+                                            + std::to_string(condIndex) + ": " + e.what());
+                }
+                info.conditions.push_back(cond);
+            }
+        }
+
+        if (info.conditions.empty()) {
+            throw TemplateException("Event '" + info.name
+                                    + "': at least one condition is required");
+        }
+
+        auto effTable = eventTable.get<OptionalTableArray>("effects");
+        if (effTable.has_value()) {
+            std::size_t effIndex = 0;
+            for (const auto& effEntry : effTable.value()) {
+                ++effIndex;
+                EventEffectInfo eff;
+                try {
+                    readEffect(eff, effEntry);
+                } catch (const TemplateException& e) {
+                    throw TemplateException("Event '" + info.name + "', effect #"
+                                            + std::to_string(effIndex) + ": " + e.what());
+                }
+                info.effects.push_back(eff);
+            }
+        }
+
+        if (info.effects.empty()) {
+            throw TemplateException("Event '" + info.name + "': at least one effect is required");
+        }
+
+        events.push_back(info);
+    }
+}
+
 static void readContents(MapTemplate& mapTemplate, const sol::table& contentsTable)
 {
     MapTemplateContents& contents = mapTemplate.contents;
@@ -1213,6 +1933,16 @@ static void readContents(MapTemplate& mapTemplate, const sol::table& contentsTab
         readScenarioVariables(scenarioVariablesTable.value(), contents.scenarioVariables.scenarioVariables);
     }
 
+    auto stackTemplatesTable = contentsTable.get<OptionalTableArray>("stackTemplates");
+    if (stackTemplatesTable.has_value()) {
+        readStackTemplates(mapTemplate.contents.stackTemplates.stackTemplates, stackTemplatesTable.value());
+    }
+
+    auto events = contentsTable.get<OptionalTableArray>("events");
+    if (events.has_value()) {
+        readEvents(events.value(), contents.events);
+    }
+
     auto units = contentsTable.get<sol::optional<StringSet>>("forbiddenUnits");
     if (units.has_value()) {
         mapTemplate.settings.forbiddenUnits.clear();
@@ -1229,6 +1959,12 @@ static void readContents(MapTemplate& mapTemplate, const sol::table& contentsTab
     if (spells.has_value()) {
         mapTemplate.settings.forbiddenSpells.clear();
         readStringSet(mapTemplate.settings.forbiddenSpells, spells.value());
+    }
+
+    auto lmarks = contentsTable.get<sol::optional<StringSet>>("forbiddenLandmarks");
+    if (lmarks.has_value()) {
+        mapTemplate.settings.forbiddenLandmarks.clear();
+        readStringSet(mapTemplate.settings.forbiddenLandmarks, lmarks.value());
     }
 
     auto waterType = contentsTable.get<sol::optional<WaterType>>("waterType");
@@ -1350,6 +2086,11 @@ static void readSettings(MapTemplateSettings& settings, const sol::state& lua)
     auto spells = table.get<sol::optional<StringSet>>("forbiddenSpells");
     if (spells.has_value()) {
         readStringSet(settings.forbiddenSpells, spells.value());
+    }
+
+    auto landmarks = table.get<sol::optional<StringSet>>("forbiddenLandmarks");
+    if (landmarks.has_value()) {
+        readStringSet(settings.forbiddenLandmarks, landmarks.value());
     }
 }
 

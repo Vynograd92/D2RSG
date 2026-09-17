@@ -215,39 +215,6 @@ struct TemplateZone : public ZoneOptions
                                        const GroupUnits& groupUnits,
                                        bool neutralOwner);
 
-    // Picks stack leader using ids
-    const UnitInfo* pickStackLeader(std::size_t& unusedValue,
-                                      std::size_t& valuesConsumed,
-                                      const std::vector<std::size_t>& unitValues,
-                                      std::set<CMidgardID> leaderIds);
-
-    // Picks stack leader using stack unit values
-    const UnitInfo* createStackLeader(std::size_t& unusedValue,
-                                      std::size_t& valuesConsumed,
-                                      const std::vector<std::size_t>& unitValues,
-                                      const std::set<SubRaceType>& allowedSubraces,
-                                      const std::set<CMidgardID>& allowedUnitIds,
-                                      const std::set<CMidgardID>& forbiddenIds);
-
-    // Picks soldiers using specified values
-    void createGroup(std::size_t& unusedValue,
-                     std::set<int>& positions,
-                     GroupUnits& groupUnits,
-                     const std::vector<std::size_t>& unitValues,
-                     const std::set<SubRaceType>& allowedSubraces,
-                     const std::set<CMidgardID>& allowedUnitIds,
-                     const std::set<CMidgardID>& forbiddenIds,
-                     int& remainingSlots);
-
-    // Tightens group by rolling additional soldier units
-    void tightenGroup(std::size_t& unusedValue,
-                      std::set<int>& positions,
-                      GroupUnits& groupUnits,
-                      const std::set<SubRaceType>& allowedSubraces,
-                      const std::set<CMidgardID>& allowedUnitIds,
-                      const std::set<CMidgardID>& forbiddenIds,
-                      int maxAdditionalUnits);
-
     void createGroupUnits(Group& group, const GroupUnits& groupUnits);
 
     Village* placeCity(const Position& position, const CityInfo& cityInfo);
@@ -285,6 +252,7 @@ struct TemplateZone : public ZoneOptions
     bool placeMines();
     void placeStacks();
     void placeBags();
+    void placeLandmarks();
     void placeLocations();
     void assignOrderTargets();
     bool createRequiredObjects();

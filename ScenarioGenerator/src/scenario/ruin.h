@@ -112,6 +112,15 @@ public:
         aiPriority = priority;
     }
 
+    void setUid(const std::string& value)
+    {
+        uid = value;
+    }
+    const std::string& getUid() const
+    {
+        return uid;
+    }
+
 private:
     Group group;
     std::string title;
@@ -121,6 +130,7 @@ private:
     CMidgardID itemId;
     CMidgardID looterId;
     AiPriority aiPriority;
+    std::string uid;
 };
 
 } // namespace rsg

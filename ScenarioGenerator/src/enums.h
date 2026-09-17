@@ -293,4 +293,131 @@ enum class LocationSize
     x7 = 3, // 7x7
 };
 
+enum class FogSize
+{
+    x1 = 0, // 1x1
+    x3 = 1, // 3x3
+    x5 = 2, // 5x5
+    x7 = 3, // 7x7
+    x9 = 4, // 9x9
+    x11 = 5, // 11x11
+    x13 = 6, // 13x13
+    x15 = 7, // 15x15
+    x17 = 8, // 17x17
+    x19 = 9, // 19x19
+    x21 = 10, // 21x21
+    x23 = 11, // 23x23
+    x25 = 12, // 25x25
+    x27 = 13, // 27x27
+    x29 = 14, // 29x29
+    x31 = 15, // 31x31
+    x33 = 16, // 33x33
+    x35 = 17, // 35x35
+    x37 = 18, // 37x37
+    x39 = 19, // 39x39
+    x41 = 20, // 41x41
+    x43 = 21, // 43x43
+    x45 = 22, // 45x45
+    x47 = 23, // 47x47
+    x49 = 24, // 49x49
+};
+
+// Same as LEvCond.dbf
+enum class EventConditionType
+{
+    None = -1,
+    Frequency = 0,
+    EnterLocation = 2,
+    EnterCity,
+    OwnCity,
+    KillStack,
+    OwnItem,
+    StackOwnItem,
+    Diplomacy,
+    Alliance,
+    LootRuin,
+    TransformLand,
+    VisitSite,
+    StackToLocation = 14,
+    LeaderToCity,
+    ItemToLocation,
+    StackExists,
+    VarInRange,
+    OwnResource,
+    GameMode,
+    PlayerType,
+    VariableCmp,
+    Script,
+};
+
+// Same as LEvEffct.dbf
+enum class EventEffectType
+{
+    None = -1,
+    Win = 0,
+    CreateStack,
+    CastSpell,
+    CastSpellLoc,
+    ChangeOwner,
+    MoveBeside,
+    Battle,
+    EnableEvent,
+    GiveSpell,
+    GiveItem,
+    MoveStack,
+    Ally,
+    Diplomacy,
+    Fog,
+    RemoveMountain,
+    RemoveLmark,
+    ChangeObjective,
+    Popup,
+    ChangeOrder,
+    DestroyItem,
+    RemoveStack,
+    ChangeLandmark,
+    ChangeTerrain,
+    ModifyVariable,
+};
+
+enum class GameMode
+{
+    Single = 0,
+    HotSeat = 1,
+    Network = 2,
+};
+
+enum class CompareMode
+{
+    Equal = 0,          // ==
+    NotEqual = 1,       // !=
+    Greater = 2,        // >
+    GreaterOrEqual = 3, // >=
+    Less = 4,           // <
+    LessOrEqual = 5,    // <=
+};
+
+enum class VarInRangeMode
+{
+    Single = 0,         // only first variable
+    And = 1,            // both variables with AND
+    Or = 2,             // both variables with OR
+};
+
+enum class PopupTarget
+{
+    Trigger = 0,        // TRI
+    Affected,           // AFF
+    All,                // ALL
+};
+
+enum class ModifyVariable
+{
+    Add = 0,
+    Subtract = 1,
+    Multiply = 2,
+    Divide = 3,
+    Set = 4,
+};
+
 } // namespace rsg

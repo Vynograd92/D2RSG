@@ -43,6 +43,16 @@ void ScenarioVariables::serialize(Serializer& serializer, const Map& scenario) c
  void ScenarioVariables::add(std::string name, std::uint32_t value)
 {
      variables.push_back({name, value});
- }
+}
+
+ int ScenarioVariables::getVariableIndex(const std::string& name) const
+{
+    for (size_t i = 0; i < variables.size(); ++i) {
+        if (variables[i].name == name) {
+            return static_cast<int>(i);
+        }
+    }
+    return 0;
+}
 
 } // namespace rsg
