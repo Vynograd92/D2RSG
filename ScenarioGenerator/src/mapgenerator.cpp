@@ -1459,12 +1459,12 @@ const UnitInfo* MapGenerator::createStackLeader(std::size_t& unusedValue,
     auto& rand{randomGenerator};
 
     // How many failed attempts considered as a stop condition
-    constexpr std::size_t totalFails{15};
+    constexpr std::size_t totalFails{20};
     // How fast minValue coefficient decreases after each unsuccessfull attempt
     constexpr float minValueCoeffDecrease{0.05f};
     // Coefficient that determines minimum leader value for pick.
     // Gradually decreased if we struggle to pick leader
-    float minValueCoeff{0.65f};
+    float minValueCoeff{0.5f};
     // How many times we failed to pick a leader
     std::size_t failedAttempts{0};
 
