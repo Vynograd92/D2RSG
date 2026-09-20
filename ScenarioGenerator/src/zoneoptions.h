@@ -86,6 +86,8 @@ struct GroupInfo
     RandomValue<std::uint32_t> value{};
     // List of restricted units id for this stack
     std::set<CMidgardID> forbiddenIds;
+    // Maximum number of occupied slots in the group (1..6, default 6).
+    std::uint8_t maxSlots{6};
 };
 
 struct StackInfo

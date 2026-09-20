@@ -564,6 +564,8 @@ static void readGroup(GroupInfo& group, const sol::table& table)
     if (forbiddenIds.has_value()) {
         readStringSet(group.forbiddenIds, forbiddenIds.value());
     }
+
+    group.maxSlots = static_cast<std::uint8_t>(readValue<int>(table, "maxSlots", 6, 1, 6));
 }
 
 static void readStack(StackInfo& info, sol::table table)

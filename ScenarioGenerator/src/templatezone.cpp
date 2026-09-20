@@ -1595,12 +1595,15 @@ Village* TemplateZone::placeCity(const Position& position, const CityInfo& cityI
     const auto& garrisonValue{cityInfo.garrison.value};
     if (garrisonValue) {
 
+        int maxSlots = std::clamp<int>(static_cast<int>(cityInfo.garrison.maxSlots), 1, 6);
+        int effectiveSlots = std::min<int>(cityInfo.tier, maxSlots);
+
         std::size_t unusedValue{};
         std::set<int> positions;
         GroupUnits units = {{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
 
         const std::size_t value{rand.pickValue(garrisonValue)};
-        auto values{constrainedSum(cityInfo.tier, value, rand)};
+        auto values{constrainedSum(effectiveSlots, value, rand)};
 
         switch (cityInfo.tier) {
         case 1:
@@ -2120,14 +2123,14 @@ Ruin* TemplateZone::placeRuin(const Position& position, const RuinInfo& ruinInfo
 
     const auto& guardValue{ruinInfo.guard.value};
     if (guardValue) {
-        constexpr std::size_t maxRuinUnits{6};
+        int maxSlots = std::clamp<int>(static_cast<int>(ruinInfo.guard.maxSlots), 1, 6);
 
         std::size_t unusedValue{};
         std::set<int> positions = {0, 1, 2, 3, 4, 5};
         GroupUnits units = {{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}};
 
         const std::size_t value{rand.pickValue(guardValue)};
-        auto values{constrainedSum(maxRuinUnits, value, rand)};
+        auto values{constrainedSum(maxSlots, value, rand)};
 
         std::set<CMidgardID> allowedUnitIds;
         for (const auto& uid : ruinInfo.guard.customSubraceUids) {
@@ -3110,7 +3113,9 @@ void TemplateZone::placeCapital()
     const auto& garrison{capital.garrison};
 
     {
-        int remainingSlots = 6;
+        int maxSlots = std::clamp<int>(static_cast<int>(garrison.maxSlots), 1, 6);
+        int remainingSlots = maxSlots;
+
         // Create capital garrison
         std::size_t unusedValue{};
         // Capital can fit entire group in its garrison.
@@ -3149,24 +3154,25 @@ void TemplateZone::placeCapital()
                 positions.erase(slot + 1);
         }
 
-        const auto& garrisonValue{garrison.value};
-        const std::size_t value{rand.pickValue(garrisonValue)};
-        const auto values{constrainedSum(Group::groupSize, value, rand)};
+        if (remainingSlots > 0) {
+            const auto& garrisonValue{garrison.value};
+            const std::size_t value{rand.pickValue(garrisonValue)};
+            const auto values{constrainedSum(remainingSlots, value, rand)};
 
-        std::set<CMidgardID> allowedUnitIds;
-        for (const auto& uid : garrison.customSubraceUids) {
-            auto units = mapGenerator->getCustomSubraceUnits(uid);
-            if (units) {
-                allowedUnitIds.insert(units->begin(), units->end());
+            std::set<CMidgardID> allowedUnitIds;
+            for (const auto& uid : garrison.customSubraceUids) {
+                auto units = mapGenerator->getCustomSubraceUnits(uid);
+                if (units) {
+                    allowedUnitIds.insert(units->begin(), units->end());
+                }
             }
-        }
 
-       mapGenerator->createGroup(unusedValue, positions, units, values, garrison.subraceTypes,
-                    allowedUnitIds, garrison.forbiddenIds, remainingSlots);
-        mapGenerator->tightenGroup(unusedValue, positions, units, garrison.subraceTypes,
-                                   allowedUnitIds,
-                     garrison.forbiddenIds, remainingSlots);
-        createGroupUnits(capitalCity->getGroup(), units);
+            mapGenerator->createGroup(unusedValue, positions, units, values, garrison.subraceTypes,
+                                      allowedUnitIds, garrison.forbiddenIds, remainingSlots);
+            mapGenerator->tightenGroup(unusedValue, positions, units, garrison.subraceTypes,
+                                       allowedUnitIds, garrison.forbiddenIds, remainingSlots);
+            createGroupUnits(capitalCity->getGroup(), units);
+        }
     }
 
     // Create capital starting items
@@ -3673,6 +3679,7 @@ void TemplateZone::placeStacks()
         randomStackInfo.groupInfo.subraceTypes = stackGroup.groupInfo.subraceTypes;
         randomStackInfo.groupInfo.customSubraceUids = stackGroup.groupInfo.customSubraceUids;
         randomStackInfo.groupInfo.forbiddenIds = stackGroup.groupInfo.forbiddenIds;
+        randomStackInfo.groupInfo.maxSlots = stackGroup.groupInfo.maxSlots;
         randomStackInfo.leaderIds = stackGroup.leaderIds;
         randomStackInfo.leaderModifiers = stackGroup.leaderModifiers;
         randomStackInfo.aiPriority = stackGroup.aiPriority;
