@@ -213,9 +213,8 @@ void TemplateZone::initFreeTiles()
                      return this->mapGenerator->isPossible(position);
                  });
 
-    if (fillType != TemplateZoneFillType::None
-        && (borderType == ZoneBorderType::Open || borderType == ZoneBorderType::SemiOpen
-            || borderType == ZoneBorderType::Water)) {
+    if (fillType != TemplateZoneFillType::None 
+        && (borderType == ZoneBorderType::SemiOpen || borderType == ZoneBorderType::Water)) {
         for (const auto& tile : borderTiles) {
             if (!freePaths.count(tile)) {
                 possibleTiles.erase(tile);
