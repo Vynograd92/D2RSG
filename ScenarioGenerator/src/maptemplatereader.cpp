@@ -1555,6 +1555,12 @@ static void readCondition(EventConditionInfo& cond, const sol::table& table)
     cond.scriptCode = readString(table, "scriptCode", "");
     cond.scriptDesc = readString(table, "scriptDesc", "");
 
+    auto replacements = table.get<sol::optional<std::map<std::string, std::string>>>(
+        "replacements");
+    if (replacements.has_value()) {
+        cond.replacements = replacements.value();
+    }
+
     validateCondition(cond, table);
 }
 

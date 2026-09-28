@@ -22,6 +22,7 @@
 #include "enums.h"
 #include "position.h"
 #include "rsgid.h"
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -89,6 +90,7 @@ struct EventConditionInfo
     // Script
     std::string scriptCode;
     std::string scriptDesc;
+    std::map<std::string, std::string> replacements;
 };
 
 struct EventEffectInfo

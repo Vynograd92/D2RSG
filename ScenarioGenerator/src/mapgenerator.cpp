@@ -1214,8 +1214,41 @@ void MapGenerator::createEvents()
                                          + "' not found (declare it in scenarioVariables)");
             }
 
+            // Replacement for script
+            if (cond.type == EventConditionType::Script && !cond.replacements.empty()) {
+                std::string result;
+                result.reserve(cond.scriptCode.size());
+
+                std::size_t i = 0;
+                while (i < cond.scriptCode.size()) {
+                    if (cond.scriptCode[i] == '%') {
+                        const std::size_t end = cond.scriptCode.find('%', i + 1);
+                        if (end != std::string::npos) {
+                            const std::string key = cond.scriptCode.substr(i + 1, end - i - 1);
+                            auto it = cond.replacements.find(key);
+                            if (it != cond.replacements.end()) {
+                                CMidgardID id = resolveOrThrow(
+                                    it->second, ("script replacement '" + key + "'").c_str());
+
+                                CMidgardID::String idString{};
+                                id.toString(idString);
+
+                                result.append(idString.data());
+                                i = end + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    result.push_back(cond.scriptCode[i]);
+                    ++i;
+                }
+
+                cond.scriptCode = std::move(result);
+            }
+
             cond.playerId1 = getPlayerId(cond.raceA);
             cond.playerId2 = getPlayerId(cond.raceB);
+
             event->addCondition(cond);
         }
 
