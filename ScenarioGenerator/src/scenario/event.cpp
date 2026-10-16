@@ -119,7 +119,7 @@ void MidEvent::serialize(Serializer& serializer, const Map& scenario) const
 
         case EventConditionType::StackExists:
             serializer.serialize("ID_STACK", cond.stackId);
-            serializer.serialize("MISC_INT", static_cast<std::uint32_t>(cond.exist));
+            serializer.serialize("MISC_INT", static_cast<std::uint32_t>(!cond.exist));
             break;
 
         case EventConditionType::Frequency:
@@ -197,7 +197,7 @@ void MidEvent::serialize(Serializer& serializer, const Map& scenario) const
             serializer.serialize("ID_STACK", eff.stackId);
             serializer.serialize("ID_PLAYER1", eff.subraceId);
             serializer.serialize("FIRST_ONLY", eff.firstOnly);
-            serializer.serialize("PLAY_ANIM", eff.animation);
+            serializer.serialize("PLAY_ANIM", !eff.animation);
             break;
 
         case EventEffectType::MoveBeside:
@@ -232,14 +232,14 @@ void MidEvent::serialize(Serializer& serializer, const Map& scenario) const
         case EventEffectType::Ally:
             serializer.serialize("ID_PLAYER1", eff.playerId1);
             serializer.serialize("ID_PLAYER2", eff.playerId2);
-            serializer.serialize("PERMALLI", eff.permanentAlliance);
+            serializer.serialize("PERMALLI", !eff.permanentAlliance);
             break;
 
         case EventEffectType::Diplomacy:
             serializer.serialize("ID_PLAYER1", eff.playerId1);
             serializer.serialize("ID_PLAYER2", eff.playerId2);
             serializer.serialize("DIPLOMACY", eff.relation);
-            serializer.serialize("ENABLE", eff.alwaysAtWar);
+            serializer.serialize("ENABLE", !eff.alwaysAtWar);
             break;
 
         case EventEffectType::Fog: {
