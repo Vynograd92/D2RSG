@@ -91,9 +91,20 @@ public:
     // Returns functor that produces random floating point values in [min : max] range
     Rand getDoubleRange(double min, double max)
     {
-        using Distribution = std::uniform_real_distribution<double>;
+        // Same result as std::uniform_real_distribution<double> gives with std::mt19937,
+        // but without std::ceil and std::log2 calls on each number
+        static_assert(Engine::min() == 0 && Engine::max() == 0xffffffffu,
+                      "Two 32-bit numbers are expected for each double");
 
-        return std::bind(Distribution(min, max), std::ref(engine));
+        return [this, min, max]() {
+            constexpr double range{4294967296.0};
+
+            const double low{static_cast<double>(engine())};
+            const double high{static_cast<double>(engine())};
+            const double canonical{(low + high * range) / (range * range)};
+
+            return canonical * (max - min) + min;
+        };
     }
 
     template <typename T, std::enable_if_t<std::is_integral<T>::value, bool> = true>

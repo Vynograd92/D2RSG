@@ -92,6 +92,7 @@
     <ClInclude Include="src\zoneid.h" />
     <ClInclude Include="src\zoneoptions.h" />
     <ClInclude Include="src\zoneplacer.h" />
+    <ClInclude Include="src\diagnostics.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\blueprint.cpp" />

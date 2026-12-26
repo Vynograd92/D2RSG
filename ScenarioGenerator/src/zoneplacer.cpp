@@ -18,6 +18,8 @@
  */
 
 #include "zoneplacer.h"
+#include "diagnostics.h"
+#include "exceptions.h"
 #include "generatorsettings.h"
 #include "mapgenerator.h"
 #include "maptemplate.h"
@@ -26,8 +28,48 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <sstream>
 
 namespace rsg {
+
+static bool hasInvalidCenter(const ZonesMap& zones)
+{
+    for (const auto& zone : zones) {
+        const auto& center{zone.second->getCenter()};
+        if (!isFiniteValue(center.x) || !isFiniteValue(center.y)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void logZones(const char* stage, const ZonesMap& zones)
+{
+    std::stringstream stream;
+    stream << "zones " << stage << ':';
+    for (const auto& zone : zones) {
+        stream << " [" << zone.first << " size=" << zone.second->size
+               << " center=" << zone.second->getCenter() << " pos=" << zone.second->getPosition()
+               << " tiles=" << zone.second->getTileInfo().size() << ']';
+    }
+
+    logDiagnostic(stream.str());
+}
+
+// Zone without tiles can not be used, generation should be repeated with another seed
+static void checkZonesHaveTiles(const char* stage, const ZonesMap& zones)
+{
+    for (const auto& zone : zones) {
+        if (zone.second->getTileInfo().empty()) {
+            logZones(stage, zones);
+
+            std::stringstream stream;
+            stream << "Zone " << zone.first << " has no tiles, " << stage;
+            throw LackOfSpaceException(stream.str());
+        }
+    }
+}
 
 void ZonePlacer::placeZones(RandomGenerator* random)
 {
@@ -54,6 +96,10 @@ void ZonePlacer::placeZones(RandomGenerator* random)
 
     // Set zone sizes and surface
     prepareZones(zones, zonesVector, random);
+    if (hasInvalidCenter(zones)) {
+        logZones("invalid before placement", zones);
+        throw LackOfSpaceException("Zone centers are invalid before placement");
+    }
 
     // Gravity-based algorithm:
     // connected zones attract, intersecting zones and map boundaries push back
@@ -62,6 +108,11 @@ void ZonePlacer::placeZones(RandomGenerator* random)
     float bestTotalDistance = 1e10;
     float bestTotalOverlap = 1e10;
     ForceVector bestSolution;
+
+    // Starting positions are used if no better solution could be found
+    for (auto& zone : zones) {
+        bestSolution[zone.second] = zone.second->getCenter();
+    }
 
     ForceVector forces;
     ForceVector totalForces;
@@ -76,6 +127,18 @@ void ZonePlacer::placeZones(RandomGenerator* random)
     } else {
         iterations = getGeneratorSettings().iterations;
     }
+    // Invalid coordinates never become valid again and can not improve solution
+    auto placementBroken = [&zones](const char* stage, int iteration) {
+        if (!hasInvalidCenter(zones)) {
+            return false;
+        }
+
+        logDiagnostic("zone placement: invalid center after " + std::string{stage} + ", iteration "
+                      + std::to_string(iteration));
+        logZones("broken", zones);
+        return true;
+    };
+
     // Iterate until zones reach their desired size and fill map completely
     for (int i = 0; i < iterations; ++i) {
         // Attract connected zones
@@ -87,6 +150,10 @@ void ZonePlacer::placeZones(RandomGenerator* random)
             totalForces[zone.first] = zone.second;
         }
 
+        if (placementBroken("attraction", i)) {
+            break;
+        }
+
         // Separate overlapping zones
         separateOverlappingZones(zones, forces, overlaps);
 
@@ -96,8 +163,16 @@ void ZonePlacer::placeZones(RandomGenerator* random)
             totalForces[zone.first] += zone.second;
         }
 
+        if (placementBroken("separation", i)) {
+            break;
+        }
+
         // Drastically move zones that is completely not linked
         moveOneZone(zones, totalForces, distances, overlaps);
+
+        if (placementBroken("moving misplaced zone", i)) {
+            break;
+        }
 
         // Re-evaluate zone positions
         attractConnectedZones(zones, forces, distances);
@@ -206,6 +281,8 @@ void ZonePlacer::assignZones()
         }
     }
 
+    checkZonesHaveTiles("after first pass", zones);
+
     for (auto& zone : zones) {
         moveToCenterOfMass(zone.second);
     }
@@ -233,6 +310,8 @@ void ZonePlacer::assignZones()
             mapGenerator->setZoneId(pos, zone->id);
         }
     }
+
+    checkZonesHaveTiles("after final pass", zones);
 
     // Set position (town position) to center of mass of irregular zone
     for (auto& zone : zones) {

@@ -154,14 +154,25 @@ static void checkObjectsAccess(const MapGenerator& mapGenerator, const Map& map)
     });
 }
 
+// Same as std::fmod(value, 1.f), but does not use x87 instructions
+static float fractionalPart(float value)
+{
+    // Floats of this magnitude have no fractional part. NaN also goes here and stays NaN
+    if (!(std::abs(value) < 8388608.f)) {
+        return value - value;
+    }
+
+    return value - static_cast<float>(static_cast<int>(value));
+}
+
 void TemplateZone::setCenter(const VPosition& value)
 {
     // Wrap zone around (0, 1) square.
     // If it doesn't fit on one side, will come out on the opposite side.
     center = value;
 
-    center.x = static_cast<float>(std::fmod(center.x, 1));
-    center.y = static_cast<float>(std::fmod(center.y, 1));
+    center.x = fractionalPart(center.x);
+    center.y = fractionalPart(center.y);
 
     if (center.x < 0.f) {
         center.x = 1.f - std::abs(center.x);
