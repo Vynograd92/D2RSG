@@ -32,7 +32,11 @@ namespace rsg {
 Serializer::Serializer(const std::filesystem::path& scenarioFilePath)
     : stream{scenarioFilePath, std::ios_base::binary}
 {
-    assert(stream.is_open());
+    // [GAME-C06] assert is compiled out in release; a failed open must not pass silently.
+    if (!stream.is_open()) {
+        throw std::runtime_error("Failed to open scenario file for writing: " +
+                                 scenarioFilePath.string());
+    }
 }
 
 void Serializer::enterRecord()

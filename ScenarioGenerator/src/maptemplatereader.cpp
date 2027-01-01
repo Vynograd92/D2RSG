@@ -1237,8 +1237,16 @@ static ZoneConnection createZoneConnection(const sol::table& table,
     connection.zoneFrom = readValue(table, "from", -1, 0);
     connection.zoneTo = readValue(table, "to", -1, 0);
 
-    assert(zones.find(connection.zoneFrom) != zones.end());
-    assert(zones.find(connection.zoneTo) != zones.end());
+    // [GAME-C08] assert is compiled out in release; a connection to a missing zone would
+    // corrupt generation, so reject the template explicitly.
+    if (zones.find(connection.zoneFrom) == zones.end()) {
+        throw TemplateException("Zone connection refers to unknown zone " +
+                                std::to_string(connection.zoneFrom));
+    }
+    if (zones.find(connection.zoneTo) == zones.end()) {
+        throw TemplateException("Zone connection refers to unknown zone " +
+                                std::to_string(connection.zoneTo));
+    }
 
     auto guard = table.get<OptionalTable>("guard");
     if (guard.has_value()) {
@@ -2058,7 +2066,7 @@ static void readSettings(MapTemplateSettings& settings, const sol::state& lua)
     settings.sizeMin = readValue(table, "minSize", 48, 48, 144);
     settings.sizeMax = readValue(table, "maxSize", 48, 48, 144);
     // Keep maximum scenario size greater or equal minimum and within bounds
-    settings.sizeMax = std::clamp(settings.sizeMax, settings.sizeMin, 144);
+    settings.sizeMax = std::clamp(settings.sizeMax, std::min(settings.sizeMin, 144), 144); // [GAME-C13]
 
     settings.roads = readValue(table, "roads", 100, 0, 100);
     settings.startingGold = readValue(table, "startingGold", 0, 0, 9999);
